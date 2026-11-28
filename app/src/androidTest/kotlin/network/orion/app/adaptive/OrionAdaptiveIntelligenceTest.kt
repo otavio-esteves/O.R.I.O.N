@@ -254,7 +254,6 @@ class OrionAdaptiveIntelligenceTest {
             compose.waitUntil(15_000) { compose.onAllNodes(enabled).fetchSemanticsNodes().size == 1 }
             compose.onNode(enabled).performScrollTo().assertIsOff().performClick()
             compose.waitUntil(15_000) { compose.onAllNodes(enabled and isOn()).fetchSemanticsNodes().size == 1 }
-            compose.onNodeWithText("Configurações").performClick()
             compose.openOrionDestination("Diagnóstico")
             compose.onNodeWithText("$label: ativada").performScrollTo()
             compose.openOrionDestination("Ajustes")
