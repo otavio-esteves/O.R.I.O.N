@@ -102,6 +102,8 @@ fun OrionPresence(
         }
         if (!active) motion.release()
         val systemMotion = coroutineContext[MotionDurationScale]
+        // Compose initializes its system scale observer on the first read, which writes state.
+        systemMotion?.scaleFactor
         snapshotFlow { systemMotion?.scaleFactor ?: 1f }.collectLatest { scale ->
             motionAllowed = scale > 0f
             if (!motionAllowed) {
