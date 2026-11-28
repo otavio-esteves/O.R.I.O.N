@@ -53,7 +53,7 @@ class OrionVoiceIngressTest {
         val elapsed = TestTimeSource()
         val ingress = OrionVoiceIngress(db, crypto, clock, barrier, { ready }, { true }, { 50 }, { 0 },
             { error("A question must not prepare a task.") }, conversationScope = this,
-            answerQuestion = { _, correlation ->
+            answerQuestion = { _, correlation, _ ->
                 check(correlation == trace)
                 check(db.ingress().count() == 0)
                 started.complete(Unit)

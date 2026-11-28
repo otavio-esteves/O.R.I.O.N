@@ -84,6 +84,15 @@ val bundledVoiceModel = voiceModelFile?.let { model ->
 
 val neuralVoiceAar = providers.gradleProperty("orionNeuralVoiceAar").orNull?.let { rootProject.file(it) }
 val ambientSpeakerAar = providers.gradleProperty("orionAmbientSpeakerAar").orNull?.let { rootProject.file(it) }
+val ambientParakeetAar = providers.gradleProperty("orionAmbientParakeetAar").orNull?.let { rootProject.file(it) }
+val ambientParakeetWeights = providers.gradleProperty("orionAmbientParakeetWeights").orNull?.let { file(it) }
+check(ambientParakeetWeights == null || ambientParakeetAar != null)
+val bundledAmbientParakeet = ambientParakeetWeights?.let { weights ->
+    tasks.register<PrepareOrionAmbientParakeet>("prepareOrionAmbientParakeet") {
+        archive.set(weights)
+        notice.set(layout.projectDirectory.file("licenses/parakeet-v3-NOTICE.txt"))
+    }
+}
 val neuralVoiceModel = providers.gradleProperty("orionNeuralVoiceModel").orNull?.let { file(it) }
 check((neuralVoiceAar == null) == (neuralVoiceModel == null) && (neuralVoiceAar == null || s21PreviewEnabled)) {
     "Neural voice requires both pinned inputs and the S21 preview."
@@ -165,6 +174,31 @@ abstract class PrepareOrionDebugVoiceModel : DefaultTask() {
     }
 }
 
+abstract class PrepareOrionAmbientParakeet @Inject constructor(
+    private val archives: ArchiveOperations,
+    private val files: FileSystemOperations,
+) : DefaultTask() {
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val archive: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val notice: RegularFileProperty
+    @get:OutputDirectory abstract val assets: DirectoryProperty
+
+    @TaskAction fun prepare() {
+        val input = archive.get().asFile
+        check(OrionVoiceAssetDigest.sha256(input) == "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9") {
+            "Unexpected Parakeet v3 weights SHA-256."
+        }
+        files.sync {
+            into(assets)
+            from(archives.tarTree(input)) {
+                include("*/encoder.int8.onnx", "*/decoder.int8.onnx", "*/joiner.int8.onnx", "*/tokens.txt")
+                includeEmptyDirs = false
+                eachFile { relativePath = RelativePath(true, "orion_voice", "parakeet-v3", name) }
+            }
+            from(notice) { into("orion_voice/parakeet-v3") }
+        }
+    }
+}
+
 android {
     namespace = "network.orion.app"
     ndkVersion = libs.versions.ndk.get()
@@ -186,8 +220,8 @@ android {
             qualificationEnabled -> "network.orion.app.compatibility.OrionQualificationInstrumentation"
             else -> "androidx.test.runner.AndroidJUnitRunner"
         }
-        versionCode = 13
-        versionName = "0.5.0-development"
+        versionCode = 22
+        versionName = "0.5.8-development"
         resValue("string", "orion_native_qualification_status", nativeQualificationStatus)
         // A normal APK never gains this observer, even with qualification properties supplied.
         buildConfigField("boolean", "ORION_CORTEX_SINGLE_ATTEMPT", "false")
@@ -399,6 +433,14 @@ if (bundledNeuralVoice != null) {
         it.sources.assets?.addGeneratedSourceDirectory(bundledNeuralVoice, PrepareOrionNeuralVoice::assets)
     }
 }
+if (bundledAmbientParakeet != null) {
+    val buildTypes = if (s21PreviewEnabled) listOf("debug", "s21CortexPreview") else listOf("debug")
+    for (buildType in buildTypes) {
+        androidComponents.onVariants(androidComponents.selector().withBuildType(buildType)) {
+            it.sources.assets?.addGeneratedSourceDirectory(bundledAmbientParakeet, PrepareOrionAmbientParakeet::assets)
+        }
+    }
+}
 
 if (qualificationEnabled) {
     val qualificationApk = layout.buildDirectory.file("outputs/apk/qualificationRelease/app-qualificationRelease.apk").get().asFile
@@ -421,7 +463,10 @@ dependencies {
     debugImplementation(libs.serialization.test.runtime)
     if (s21PreviewEnabled) add("s21CortexPreviewImplementation", libs.serialization.test.runtime)
     if (neuralVoiceAar != null) add("s21CortexPreviewImplementation", files(neuralVoiceAar))
-    if (ambientSpeakerAar != null) add("debugImplementation", files(ambientSpeakerAar))
+    (ambientSpeakerAar ?: ambientParakeetAar)?.let { ambientAar ->
+        add("debugImplementation", files(ambientAar))
+        if (s21PreviewEnabled) add("s21CortexPreviewImplementation", files(ambientAar))
+    }
     implementation(project(":voice:ipc"))
     implementation(project(":voice:service"))
     testImplementation(libs.junit4)

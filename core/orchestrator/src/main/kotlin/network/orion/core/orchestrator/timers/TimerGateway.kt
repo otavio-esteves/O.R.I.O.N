@@ -8,7 +8,8 @@ enum class TimerOperation { CREATE, CANCEL }
 enum class TimerOperationOutcome { APPLIED, QUEUED, REJECTED, UNAVAILABLE }
 
 /** Selected immutable display data. IDs/version are references, never confirmation authority. */
-class TimerConfirmation(val actionId: UUID, val version: Long, val operation: TimerOperation, val title: String?, val durationMillis: Long? = null) {
+class TimerConfirmation(val actionId: UUID, val version: Long, val operation: TimerOperation, val title: String?, val durationMillis: Long? = null,
+    val targetId: UUID? = null) {
     override fun toString() = "TimerConfirmation(<redacted>)"
 }
 

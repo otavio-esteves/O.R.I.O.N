@@ -14,6 +14,15 @@ const val ORION_VOICE_CALLBACK_TIMEOUT_MILLIS = ORION_VOICE_REPLY_TIMEOUT_MILLIS
 
 enum class VoiceCoreConnectionState { UNAVAILABLE, CONNECTED }
 
+object OrionVoiceCoreProtocol {
+    const val TRANSCRIPT_HISTORY_MINOR = 1
+    val CURRENT = ProtocolInfo(OrionIpcProtocol.CURRENT.protocolMajor, TRANSCRIPT_HISTORY_MINOR)
+}
+
+enum class OrionTranscriptArchiveResult {
+    QUEUED, DUPLICATE, DISABLED, INVALID, CAPACITY_REACHED, LOW_STORAGE, KEY_UNAVAILABLE, UNAVAILABLE,
+}
+
 /**
  * Private voice transport. The Core owns request admission and all business authority.
  */

@@ -81,7 +81,9 @@ class OrionTimerKernelTest {
         assertEquals(ActionStatus.SUCCEEDED, db.actions().find(pending.display.actionId.toString())!!.status)
         assertTrue(kernel.pending().isEmpty())
         val queuedBefore = db.ingress().count(); val eventsBefore = count("orion_domain_event_outbox")
-        assertEquals(command.title, kernel.query.get(GetTimers()).items.single().title)
+        val saved = kernel.query.get(GetTimers()).items.single()
+        assertEquals(command.title, saved.title)
+        assertEquals(java.time.Instant.ofEpochMilli(db.timers().find(command.timerId.toString())!!.createdAt), saved.createdAt)
         assertEquals(queuedBefore, db.ingress().count()); assertEquals(eventsBefore, count("orion_domain_event_outbox"))
     }
     @Test fun expiredQueuedConsentIsRejectedWithoutRenewingOrConfirming() {

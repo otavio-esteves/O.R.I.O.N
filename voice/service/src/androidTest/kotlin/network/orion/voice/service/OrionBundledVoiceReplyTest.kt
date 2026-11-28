@@ -19,12 +19,14 @@ class OrionBundledVoiceReplyTest {
             checkAsset("Você tem $number tarefas abertas.")
         }
         checkAsset("Revise e confirme o pedido na tela Tarefas.")
+        checkAsset("Só um instante.")
         checkAsset("A resposta anterior ficou indisponível. Você pode repetir a consulta.")
         assertNull(orionBundledVoiceAsset("Você tem 101 tarefas abertas."))
         assertNull(orionBundledVoiceAsset("Qualquer outro texto."))
     }
 
     @Test fun playsReplyUsingTheBundledAsset() = runBlocking {
+        assertTrue(playOrionBundledVoiceReply(context, "Só um instante."))
         assertTrue(playOrionBundledVoiceReply(context, "Bateria em 42 por cento."))
         assertTrue(playOrionBundledVoiceReply(context, "Revise e confirme o pedido na tela Tarefas."))
     }

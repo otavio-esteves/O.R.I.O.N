@@ -14,6 +14,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import network.orion.core.time.AndroidOrionClock
 import network.orion.core.ipc.OrionHeavyWorkReservation
 import network.orion.voice.ipc.IOrionVoiceMemoryCallback
@@ -25,8 +26,11 @@ import network.orion.voice.ipc.OrionVoiceResources
 object OrionVoiceMemoryEndpoint {
     @Volatile private var lease: Closeable? = null
 
-    internal fun acquireHeavy(context: Context): Closeable? =
-        lease?.let { OrionHeavyWorkReservation.tryAcquire(context) }
+    internal fun acquireHeavy(context: Context): Closeable? {
+        if (lease == null) return null
+        val reservation = OrionHeavyWorkReservation.tryAcquire(context) ?: return null
+        return OrionVoiceWorkLease(reservation) { OrionWhisper.releaseUnusedPages() }
+    }
 
     fun initialize(context: Context, role: OrionVoiceProcess) {
         val app = context.applicationContext
@@ -85,5 +89,21 @@ object OrionVoiceMemoryEndpoint {
             if (it < 2) Thread.sleep(2)
         }
         return null
+    }
+}
+
+
+/** Return freed decoder/synthesizer pages before MAIN samples PSS for the next heavy operation. */
+internal class OrionVoiceWorkLease(private val reservation: Closeable, private val purge: () -> Unit) : Closeable {
+    private val open = AtomicBoolean(true)
+    override fun close() {
+        if (!open.compareAndSet(true, false)) return
+        try {
+            purge()
+        } catch (_: LinkageError) {
+            // A build without the optional native library can still release the process-wide lock.
+        } finally {
+            reservation.close()
+        }
     }
 }

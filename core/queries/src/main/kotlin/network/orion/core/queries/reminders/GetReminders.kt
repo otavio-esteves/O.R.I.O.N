@@ -1,5 +1,6 @@
 package network.orion.core.queries.reminders
 
+import java.time.Instant
 import java.util.Collections
 import java.util.UUID
 import network.orion.core.queries.Query
@@ -14,8 +15,9 @@ enum class ReminderAlertState { DISABLED, AWAITING_SCHEDULE, SCHEDULED, DELIVERE
 enum class ReminderContentState { READABLE, UNREADABLE, KEY_UNAVAILABLE }
 
 class ReminderSummary(val reminderId: UUID, val title: String?, val state: ReminderState, val version: Long,
-    val contentState: ReminderContentState, val scheduledAt: java.time.Instant, val zoneId: String, val precision: String,
-    val alertState: ReminderAlertState = ReminderAlertState.DISABLED) {
+    val contentState: ReminderContentState, val scheduledAt: Instant, val zoneId: String, val precision: String,
+    val alertState: ReminderAlertState = ReminderAlertState.DISABLED,
+    val createdAt: Instant? = null) {
     init { require(version >= 0); require((title != null) == (contentState == ReminderContentState.READABLE)) }
     override fun toString() = "ReminderSummary(<redacted>)"
 }

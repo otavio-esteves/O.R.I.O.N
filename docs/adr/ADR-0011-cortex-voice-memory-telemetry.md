@@ -84,6 +84,14 @@ A sessão em memória permite somente uma resposta textual, com cancelamento e
 sem reinferência em replay ou recuperação. A transcrição libera a reserva
 nativa antes de o Cortex pedir sua própria autorização de recursos.
 
+Na versão 0.5.8, o Galaxy S21 SM-G991B (API 35, `PHYSICAL_DEVICE`)
+captou pelo microfone a pergunta sintetizada “Qual é a capital da França?”.
+O PSS de `:voice_session` caiu de 1,07 GiB durante o reconhecimento para
+57,5 MiB dois segundos depois, antes da carga do Cortex. O governador
+autorizou carga e geração com a reserva exigida de 544 MiB em cada etapa.
+Contando desde o toque em **Falar**, incluindo o aviso de bateria baixa,
+a transcrição apareceu em 9,7 segundos e a resposta com “Paris” em 34,4 segundos.
+
 ## Evidência para aceitação
 
 - Verificar processos ativos, inativos e reiniciados. Cobrir amostras ausentes,

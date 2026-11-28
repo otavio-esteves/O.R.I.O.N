@@ -30,11 +30,35 @@ class OrionVoiceControlService : Service() {
         var remote: IOrionPushToTalk? = null
         var bound = false
         var finishRequested = false
+        private val intensityGate = OrionVoiceIntensityGate(id)
+        private var observer: IOrionVoiceIntensity? = null
+        private var levelRelay: IOrionVoiceIntensity? = null
+        private fun newRelay() = object : IOrionVoiceIntensity.Stub() {
+            override fun onIntensity(extensionVersion: Int, sessionId: String, level: Int) {
+                requireVoiceAppCaller()
+                handler.post {
+                    if (active !== this@Forwarding || levelRelay !== this || finishRequested || !intensityGate.accepts(extensionVersion, sessionId, level)) return@post
+                    try { observer?.onIntensity(extensionVersion, id, level) }
+                    catch (_: RemoteException) { observer = null }
+                    catch (_: RuntimeException) { observer = null }
+                }
+            }
+        }
+
+        fun observeIntensity(caller: IOrionPushToTalkCallback, next: IOrionVoiceIntensity?) {
+            if (caller.asBinder() != owner.asBinder() || finishRequested) return
+            if (next?.asBinder() == observer?.asBinder()) return
+            observer = next
+            levelRelay = if (next == null) null else newRelay()
+            remote?.let { OrionVoiceIntensity.setObserver(it, id, relay, levelRelay) }
+        }
+
         private val relay = object : IOrionPushToTalkCallback.Stub() {
             override fun onState(sessionId: String, state: String, text: String?, requiresConfirmation: Boolean) {
                 handler.post {
                     if (active !== this@Forwarding || sessionId != id) return@post
                     val decoded = OrionVoiceSessionState.entries.firstOrNull { it.name == state } ?: return@post
+                    intensityGate.listening(decoded == OrionVoiceSessionState.LISTENING && !finishRequested)
                     if (decoded.terminal) release()
                     report(decoded, text, requiresConfirmation)
                 }
@@ -47,6 +71,7 @@ class OrionVoiceControlService : Service() {
             remote = connected
             try {
                 connected.begin(OrionIpcProtocol.CURRENT.protocolMajor, id, relay)
+                if (observer != null && !finishRequested) OrionVoiceIntensity.setObserver(connected, id, relay, levelRelay)
                 if (finishRequested) connected.finishCapture(OrionIpcProtocol.CURRENT.protocolMajor, id)
             } catch (_: RemoteException) { fail() }
         }
@@ -68,6 +93,9 @@ class OrionVoiceControlService : Service() {
         fun release() {
             if (active !== this) return
             active = null
+            intensityGate.listening(false)
+            observer = null
+            levelRelay = null
             try { remote?.cancel(OrionIpcProtocol.CURRENT.protocolMajor, id) } catch (_: RemoteException) { }
             if (bound) unbindService(this)
         }
@@ -90,6 +118,14 @@ class OrionVoiceControlService : Service() {
                 if (!session.bound) session.fail()
                 else handler.postDelayed({ if (active === session && session.remote == null) session.fail() }, 3_000)
             }
+        }
+
+        override fun observeIntensity(protocolMajor: Int, extensionVersion: Int, sessionId: String,
+            owner: IOrionPushToTalkCallback, observer: IOrionVoiceIntensity?): Boolean {
+            requireVoiceAppCaller()
+            if (!OrionVoiceIntensity.supports(protocolMajor, extensionVersion, sessionId)) return false
+            handler.post { active?.takeIf { it.id == sessionId }?.observeIntensity(owner, observer) }
+            return true
         }
 
         override fun finishCapture(protocolMajor: Int, sessionId: String) {

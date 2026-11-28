@@ -58,16 +58,16 @@ class OrionChatInputScreenTest {
     }
     @After fun closeFixture() { compose.runOnIdle { if (::controller.isInitialized) controller.close() } }
     private fun scroll(text: String) { compose.onNodeWithTag("orion_chat").performScrollToNode(hasText(text)) }
-    private fun edit(text: String) { scroll("Mensagem"); compose.onNodeWithTag("orion_chat_input").performTextReplacement(text) }
+    private fun edit(text: String) { compose.onNodeWithTag("orion_chat").performScrollToNode(hasTestTag("orion_chat_input")); compose.onNodeWithTag("orion_chat_input").performTextReplacement(text) }
     private fun draft(text: String) {
-        scroll("Mensagem")
+        compose.onNodeWithTag("orion_chat").performScrollToNode(hasTestTag("orion_chat_input"))
         compose.onNodeWithTag("orion_chat_input").assert(SemanticsMatcher("Exact editable string, independent of styling") {
             it.config.getOrNull(SemanticsProperties.EditableText)?.text == text
         })
     }
     private fun send() {
-        scroll("Enviar")
-        compose.onNodeWithText("Enviar").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { assertTrue(it()) }
+        compose.onNodeWithTag("orion_chat").performScrollToNode(hasContentDescription("Enviar mensagem"))
+        compose.onNodeWithContentDescription("Enviar mensagem").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { assertTrue(it()) }
     }
     private fun error(reason: OrionChatInputError) {
         scroll(reason.message)
@@ -86,8 +86,24 @@ class OrionChatInputScreenTest {
         compose.onAllNodesWithText(OrionChatInputError.TASK_TITLE_TOO_LARGE.message).assertCountEquals(0)
         send(); draft(""); assertEquals(1, batteryReads)
     }
-    @Test fun emptyInputHasItsOwnErrorAndNoProcessing() {
-        send(); draft(""); error(OrionChatInputError.EMPTY_INPUT)
+    @Test fun anExampleFillsAnEditableDraftAndWaitsForSend() {
+        val sample = "Guarde que o gravador está na segunda gaveta"
+        scroll(sample)
+        compose.onNodeWithText(sample).performClick()
+        draft(sample)
+        assertTrue(controller.state.value.turns.isEmpty())
+        assertEquals(0, tasks.creates)
+        edit("Criar tarefa: devolver o livro na sexta")
+        send()
+        draft("")
+        assertEquals(1, tasks.creates)
+    }
+
+    @Test fun emptyInputDisablesSubmissionFromTheButtonAndKeyboard() {
+        compose.onNodeWithContentDescription("Enviar mensagem").assertIsNotEnabled()
+        compose.onNodeWithTag("orion_chat_input").performClick().performImeAction()
+        draft("")
+        compose.onNodeWithTag("orion_chat_input_error", useUnmergedTree = true).assertDoesNotExist()
         assertTrue(controller.state.value.turns.isEmpty()); assertEquals(0, configurations); assertEquals(0, batteryReads)
     }
     @Test fun oversizedUtf8PastesPreserveThePreviousDraftAndExplainTheRejectedEdit() {
@@ -101,8 +117,8 @@ class OrionChatInputScreenTest {
         edit(previous)
         edit("á".repeat(2049))
         error(OrionChatInputError.INPUT_TOO_LARGE)
-        scroll("Enviar")
-        compose.onNodeWithText("Enviar").assertIsNotEnabled().performTouchInput { click() }
+        compose.onNodeWithTag("orion_chat").performScrollToNode(hasContentDescription("Enviar mensagem"))
+        compose.onNodeWithContentDescription("Enviar mensagem").assertIsNotEnabled().performTouchInput { click() }
         draft(previous)
         error(OrionChatInputError.INPUT_TOO_LARGE)
         assertTrue(controller.state.value.turns.isEmpty())
@@ -149,8 +165,10 @@ class OrionChatInputScreenTest {
             assertEquals(OrionChatAdmission.Busy, controller.send("minhas tarefas"))
         }
         draft("rascunho guardado"); compose.onNodeWithTag("orion_chat_input").assertIsNotEnabled()
-        scroll("Enviar"); compose.onNodeWithText("Enviar").assertIsNotEnabled()
+        compose.onNodeWithTag("orion_chat").performScrollToNode(hasContentDescription("Enviar mensagem")); compose.onNodeWithContentDescription("Enviar mensagem").assertIsNotEnabled()
         assertEquals(1, controller.state.value.turns.count { it.user }); assertEquals(1, tasks.lists)
+        scroll("Processando seu pedido…")
+        compose.onNodeWithText("Processando seu pedido…").assertIsDisplayed()
         compose.runOnIdle { tasks.wait!!.complete(Unit) }
         draft("rascunho guardado"); compose.onNodeWithTag("orion_chat_input").assertIsEnabled()
         assertEquals(0, configurations); assertEquals(0, tasks.creates)

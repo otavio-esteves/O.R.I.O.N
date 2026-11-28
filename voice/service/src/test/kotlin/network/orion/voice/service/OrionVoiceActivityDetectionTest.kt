@@ -6,6 +6,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OrionVoiceActivityDetectionTest {
+    @Test fun emptyCaptureDistinguishesAndroidSilencingFromNoRecognizableSpeech() {
+        assertThrows(SecurityException::class.java) { checkedMicrophoneSpeech(null) { true } }
+        assertNull(checkedMicrophoneSpeech(null) { false })
+        assertNull(checkedMicrophoneSpeech(null) { null })
+        val speech = shortArrayOf(100)
+        assertSame(speech, checkedMicrophoneSpeech(speech) { error("A complete utterance needs no audio-service lookup.") })
+    }
+
     @Test fun silenceAndShortBurstsStayOutOfStt() {
         val silent = ShortArray(16_000)
         assertNull(OrionVoiceActivityDetection.speech(silent, silent.size))
@@ -37,6 +45,20 @@ class OrionVoiceActivityDetectionTest {
         val audio = harmonicSignal(pitchHz = 150, modulation = 0.10)
         val speech = OrionVoiceActivityDetection.speech(audio, audio.size)
         assertArrayEquals(audio, speech)
+    }
+
+    @Test fun preservesSpeechAfterEightSecondsAndSplitsFallbackAtAQuietBoundary() {
+        val rate = OrionVoiceActivityDetection.sampleRate
+        val audio = ShortArray(14 * rate) { 200 }
+        audio.fill(0, 7 * rate, 7 * rate + OrionVoiceActivityDetection.frameSamples)
+        audio.fill(420, 10 * rate, 13 * rate)
+        val voiced = checkNotNull(OrionVoiceActivityDetection.speech(audio, audio.size))
+        assertTrue(voiced.count { it.toInt() == 420 } == 3 * rate)
+        val windows = OrionVoiceActivityDetection.whisperWindows(audio)
+        assertEquals(2, windows.size)
+        assertEquals(7 * rate + OrionVoiceActivityDetection.frameSamples - 1, windows.first().last)
+        assertEquals(audio.indices.toList(), windows.flatMap { it.toList() })
+        assertTrue(windows.all { it.count() <= OrionVoiceActivityDetection.maxSamples })
     }
 
     @Test fun steadyTonesAndModulatedNoiseStayOutOfStt() {

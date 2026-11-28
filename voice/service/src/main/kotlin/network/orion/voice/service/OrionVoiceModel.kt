@@ -24,6 +24,7 @@ object OrionVoiceModel {
     }
 
     fun present(context: Context) = Model.entries.any { it.present(context) }
+    fun availableForVoice(context: Context) = present(context) || OrionParakeet.available(context)
     fun bundled(context: Context) = bundledModel(context) != null
 
     private fun bundledModel(context: Context): Model? {
@@ -96,6 +97,7 @@ object OrionVoiceModel {
 
 internal object OrionWhisper {
     init { System.loadLibrary("orion_whisper") }
-    external fun transcribe(id: Long, path: String, pcm: ShortArray): ByteArray?
+    external fun transcribe(id: Long, path: String, pcm: ShortArray, ambient: Boolean = false): ByteArray?
     external fun cancel(id: Long)
+    external fun releaseUnusedPages(): Boolean
 }

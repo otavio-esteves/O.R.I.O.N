@@ -10,6 +10,7 @@
     </queries>
     <application>
         <service android:name=".OrionVoiceControlService" android:process=":voice" android:exported="false" />
+        <service android:name=".OrionPowerPromptService" android:process=":voice_session" android:exported="false" />
         <service android:name=".OrionVoiceSessionService" android:process=":voice_session" android:exported="false" />
         <service
             android:name=".OrionVoiceInteractionService"

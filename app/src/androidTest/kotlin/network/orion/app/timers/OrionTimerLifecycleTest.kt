@@ -42,7 +42,7 @@ class OrionTimerLifecycleTest {
         compose.waitUntil(10_000) { port.listReads.get()==1 }
         compose.waitForIdle()
         assertEquals(0,port.statusReads.get())
-        compose.onNodeWithText("Título do timer").performTextInput("Rascunho preservado")
+        compose.onNodeWithText("Nome do timer").performTextInput("Rascunho preservado")
         compose.runOnIdle { owner.registry.currentState=Lifecycle.State.STARTED }
         compose.waitUntil(10_000) { port.statusReads.get()>0 }
         compose.runOnIdle { owner.registry.currentState=Lifecycle.State.CREATED }
@@ -52,10 +52,10 @@ class OrionTimerLifecycleTest {
         assertFalse(CountDownLatch(1).await(1500,TimeUnit.MILLISECONDS))
         assertEquals(frozen,port.statusReads.get())
         assertEquals(1,port.listReads.get());assertEquals(1,port.queueDrains.get())
-        compose.onNodeWithText("Título do timer").assertTextContains("Rascunho preservado")
+        compose.onNodeWithText("Nome do timer").assertTextContains("Rascunho preservado")
         compose.runOnIdle { owner.registry.currentState=Lifecycle.State.STARTED }
         compose.waitUntil(10_000) { port.statusReads.get()>frozen }
-        compose.onNodeWithText("Título do timer").assertTextContains("Rascunho preservado")
+        compose.onNodeWithText("Nome do timer").assertTextContains("Rascunho preservado")
         assertEquals(1,port.listReads.get());assertEquals(1,port.queueDrains.get())
         compose.runOnIdle { owner.registry.currentState=Lifecycle.State.DESTROYED }
     }

@@ -8,7 +8,8 @@ enum class TaskOperation { CREATE, COMPLETE, CANCEL }
 enum class TaskOperationOutcome { APPLIED, QUEUED, REJECTED, UNAVAILABLE }
 
 /** Selected immutable display data. IDs/version are references, never confirmation authority. */
-class TaskConfirmation(val actionId: UUID, val version: Long, val operation: TaskOperation, val title: String?) {
+class TaskConfirmation(val actionId: UUID, val version: Long, val operation: TaskOperation, val title: String?,
+    val targetId: UUID? = null) {
     override fun toString() = "TaskConfirmation(<redacted>)"
 }
 

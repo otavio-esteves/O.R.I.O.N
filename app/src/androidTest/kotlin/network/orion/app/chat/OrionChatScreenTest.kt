@@ -27,9 +27,9 @@ class OrionChatScreenTest {
     }
     private fun send(text: String) {
         awaitChatIdle()
-        scroll("Mensagem"); compose.onNodeWithTag("orion_chat_input").assertIsEnabled().performTextReplacement(text)
-        scroll("Enviar")
-        compose.onNodeWithText("Enviar").assertIsEnabled().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { assertTrue(it()) }
+        compose.onNodeWithTag("orion_chat").performScrollToNode(hasTestTag("orion_chat_input")); compose.onNodeWithTag("orion_chat_input").assertIsEnabled().performTextReplacement(text)
+        compose.onNodeWithTag("orion_chat").performScrollToNode(hasContentDescription("Enviar mensagem"))
+        compose.onNodeWithContentDescription("Enviar mensagem").assertIsEnabled().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { assertTrue(it()) }
         // Observe this submission rather than an idle snapshot from the previous request.
         scroll(text)
         compose.onNode(hasText(text, substring = false) and !hasSetTextAction()).assertIsDisplayed()
@@ -39,21 +39,21 @@ class OrionChatScreenTest {
         compose.waitUntil(30_000) { runtime.taskStartupBarrier.isOpen() && compose.activity.hasWindowFocus() }
         compose.openOrionDestination("Chat")
         awaitChatIdle()
-        scroll("Mensagem")
+        compose.onNodeWithTag("orion_chat").performScrollToNode(hasTestTag("orion_chat_input"))
         compose.onNodeWithTag("orion_chat_input").performTextReplacement("criar tarefa:")
-        scroll("Enviar")
-        compose.onNodeWithText("Enviar").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
-        scroll("Mensagem")
+        compose.onNodeWithTag("orion_chat").performScrollToNode(hasContentDescription("Enviar mensagem"))
+        compose.onNodeWithContentDescription("Enviar mensagem").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
+        compose.onNodeWithTag("orion_chat").performScrollToNode(hasTestTag("orion_chat_input"))
         compose.onNodeWithTag("orion_chat_input").assert(SemanticsMatcher("Exact rejected draft") {
             it.config.getOrNull(SemanticsProperties.EditableText)?.text == "criar tarefa:"
         }).assertIsEnabled()
         scroll("Informe o título da tarefa.")
         compose.onNodeWithText("Informe o título da tarefa.").assertIsDisplayed()
         compose.onAllNodes(hasText("criar tarefa:", substring = false) and !hasSetTextAction()).assertCountEquals(0)
-        scroll("Mensagem"); compose.onNodeWithTag("orion_chat_input").performTextReplacement("bateria")
-        scroll("Enviar")
-        compose.onNodeWithText("Enviar").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
-        scroll("Mensagem"); compose.onNodeWithTag("orion_chat_input").assert(SemanticsMatcher("Empty admitted draft") {
+        compose.onNodeWithTag("orion_chat").performScrollToNode(hasTestTag("orion_chat_input")); compose.onNodeWithTag("orion_chat_input").performTextReplacement("bateria")
+        compose.onNodeWithTag("orion_chat").performScrollToNode(hasContentDescription("Enviar mensagem"))
+        compose.onNodeWithContentDescription("Enviar mensagem").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }
+        compose.onNodeWithTag("orion_chat").performScrollToNode(hasTestTag("orion_chat_input")); compose.onNodeWithTag("orion_chat_input").assert(SemanticsMatcher("Empty admitted draft") {
             it.config.getOrNull(SemanticsProperties.EditableText)?.text == ""
         })
         scroll("bateria"); compose.onNode(hasText("bateria", substring = false) and !hasSetTextAction()).assertIsDisplayed()

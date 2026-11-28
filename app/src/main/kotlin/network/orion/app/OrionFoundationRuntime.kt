@@ -28,6 +28,7 @@ import network.orion.core.exitinfo.ProcessExitSignal
 import network.orion.core.health.*
 import network.orion.core.ingress.FoundationIngressCoordinator
 import network.orion.core.ingress.StartupBarrier
+import network.orion.core.common.appearance.OrionAppearance
 import network.orion.core.common.process.OrionProcessRole
 import network.orion.core.policy.tasks.OrionPolicyEvidence
 import network.orion.app.tasks.*
@@ -41,7 +42,10 @@ import network.orion.app.ai.OrionS21ModelStatus
 import network.orion.app.ai.OrionCortexRunResult
 import network.orion.ai.api.OrionInferenceTerminal
 import network.orion.app.sentinel.OrionSentinelRuntime
+import network.orion.app.voice.OrionAmbientCommitment
+import network.orion.app.voice.OrionAmbientReminderReview
 import network.orion.app.voice.OrionAssistantRole
+import network.orion.app.voice.OrionTranscriptHistory
 import network.orion.app.voice.OrionVoiceTranscriptPreview
 import network.orion.core.sentinel.OrionProactivityFeedbackKind
 import network.orion.core.resources.OrionResourceProfile
@@ -53,6 +57,8 @@ import network.orion.core.policy.reminders.OrionPolicyEvidence as ReminderEviden
 import network.orion.core.skills.metadata.reminders.OrionCreateReminderDescriptor
 import network.orion.core.ingress.IngressCoordinator
 import network.orion.core.model.CapabilityRegistry
+import network.orion.core.commands.reminders.CreateReminder
+import network.orion.core.ipc.VoiceUtteranceRequest
 import network.orion.core.skills.metadata.tasks.OrionCreateTaskDescriptor
 import network.orion.core.observability.*
 import network.orion.core.recovery.RecoveryCoordinator
@@ -64,17 +70,30 @@ import network.orion.data.repository.models.OrionModelImportCoordinator
 import network.orion.data.repository.models.OrionModelImportResult
 import network.orion.data.database.OrionDatabaseFactory
 import network.orion.data.datastore.OrionPreferencesStore
+import network.orion.data.repository.OrionHomeAgenda
+import network.orion.data.repository.readHomeAgenda
 import network.orion.data.repository.OrionPrivatePayloadStore
+import network.orion.voice.ipc.OrionVoiceAdmission
+import network.orion.voice.service.OrionAmbientListening
 
 /** MAIN-owned transactional Core and deterministic domains. UI receives selected Core ports only. */
 class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCoordinator {
     private val app = context.applicationContext
     private val clock = AndroidOrionClock(app.contentResolver)
     private val resourceObserver = OrionAndroidResourceProfileObserver(app)
+    internal val interactivePower = network.orion.app.resources.OrionForegroundPower {
+        resourceObserver.observe().let { network.orion.core.resources.OrionInteractivePower(it.batteryPercent, it.thermalStatus, it.powerSave) }
+    }
     @Volatile internal var voiceIngress: network.orion.app.voice.OrionVoiceIngress? = null
         private set
+    private val mutableTranscriptHistory = MutableStateFlow<OrionTranscriptHistory?>(null)
+    internal val transcriptHistory = mutableTranscriptHistory.asStateFlow()
     internal val voiceTranscriptPreview = OrionVoiceTranscriptPreview()
+    private val ambientReminderReview = OrionAmbientReminderReview(clock)
+    internal val ambientReminderDraft = ambientReminderReview.draft
     private var sentinel: OrionSentinelRuntime? = null
+    private val mutableAppearance = MutableStateFlow<OrionAppearance?>(null)
+    internal val appearance = mutableAppearance.asStateFlow()
     private val mutableSentinelEnabled = MutableStateFlow<Boolean?>(null)
     internal val sentinelEnabled = mutableSentinelEnabled.asStateFlow()
     private val mutablePersonalizationEnabled = MutableStateFlow<Boolean?>(null)
@@ -243,6 +262,21 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
             network.orion.app.resources.OrionCortexResourceFactBuffer(64)
         } catch (_: Throwable) { null }
 
+    internal suspend fun homeAgenda(now: Instant): OrionHomeAgenda? = withContext(Dispatchers.IO) {
+        fun ready(): Boolean {
+            val report = health.value
+            return taskStartupBarrier.isOpen() && report.core.readiness.isStartupBarrierOpen &&
+                report.subsystems[OrionSubsystem.DATABASE] == OrionHealthStatus.HEALTHY
+        }
+        if (!ready()) return@withContext null
+        val db = database ?: return@withContext null
+        try {
+            readHomeAgenda(db, now).takeIf { ready() }
+        } catch (_: android.database.sqlite.SQLiteException) {
+            null
+        }
+    }
+
     /** Optional on-demand port. No approved production profile ships with this candidate. */
     internal suspend fun chatMemories(text: String): List<network.orion.core.orchestrator.chat.OrionChatMemory> =
         withContext(Dispatchers.IO) {
@@ -344,7 +378,23 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
         mutableAssistantRoleState.value = OrionAssistantRole.observe(app)
     }
 
+    internal fun offerAmbientReminderReview(commitment: OrionAmbientCommitment, request: VoiceUtteranceRequest): OrionVoiceAdmission =
+        taskStartupBarrier.whileOpen {
+            if (!taskStorageReady || !health.value.core.readiness.isStartupBarrierOpen || !OrionAmbientListening.eligible(app)) {
+                return@whileOpen OrionVoiceAdmission.CORE_UNAVAILABLE
+            }
+            if (ambientReminderReview.offer(commitment, request.capturedAt, request.requestId, request.correlationId)) {
+                OrionVoiceAdmission.ACCEPTED
+            } else OrionVoiceAdmission.REJECTED_INVALID
+        } ?: OrionVoiceAdmission.CORE_UNAVAILABLE
+
+    internal fun canReviewAmbientReminder(draft: CreateReminder): Boolean =
+        taskStartupBarrier.isOpen() && ambientReminderReview.isCurrent(draft) && OrionAmbientListening.eligible(app)
+
+    internal fun dismissAmbientReminder(draft: CreateReminder) = ambientReminderReview.dismiss(draft)
+
     private fun drainVoiceIngress() {
+        transcriptHistory.value?.drain()
         try {
             voiceIngress?.drain()
         } catch (cancelled: CancellationException) {
@@ -357,11 +407,11 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
         }
     }
 
-    private suspend fun answerVoiceQuestion(question: String, correlationId: UUID): String? {
+    private suspend fun answerVoiceQuestion(question: String, correlationId: UUID, session: UUID): String? {
         if (!OrionS21CortexPreview.enabled) return null
         val owner = cortexRuntime() ?: return null
         val adapter = network.orion.app.chat.OrionChatCortexAdapter(clock) {
-            network.orion.app.chat.OrionOwnedChatRuntime(owner, ::recordPreviewInference)
+            network.orion.app.chat.OrionOwnedChatRuntime(owner, ::recordPreviewInference, interactivePower, session)
         }
         val model = adapter.configuration() ?: return null
         if (model.promptStyle != network.orion.core.orchestrator.chat.OrionChatPromptStyle.PLAIN_TEXT) return null
@@ -370,6 +420,14 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
         val generation = adapter.generate(model, prompt, correlationId.toString()) { delta ->
             require(output.length + delta.length <= 4_096)
             output.append(delta)
+        }
+        if (generation.terminal == network.orion.core.orchestrator.chat.OrionChatTerminal.CANCELLED ||
+            generation.block in setOf(network.orion.core.orchestrator.chat.OrionChatBlock.BATTERY,
+                network.orion.core.orchestrator.chat.OrionChatBlock.THERMAL, network.orion.core.orchestrator.chat.OrionChatBlock.POWER_SAVER)) {
+            interactivePower.conditionsOutsideMainWindow()?.let { power ->
+                return network.orion.voice.ipc.OrionPowerNotice.message(power.battery ?: -1, power.thermal ?: -1,
+                    when (power.powerSave) { true -> 1; false -> 0; null -> -1 }, offerInApp = true)
+            }
         }
         return generation.failureMessage
             ?: network.orion.core.orchestrator.chat.OrionStructuredResponse.plainTextMessage(output.toString(), question)?.text
@@ -380,12 +438,24 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
         if (voiceIngress == null) return OrionHealthStatus.UNAVAILABLE
         val permission = app.checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
             android.content.pm.PackageManager.PERMISSION_GRANTED
-        return if (permission && network.orion.voice.service.OrionVoiceModel.present(app))
+        return if (permission && network.orion.voice.service.OrionVoiceModel.availableForVoice(app))
             OrionHealthStatus.HEALTHY else OrionHealthStatus.UNAVAILABLE
     }
 
     internal fun noteForegroundInteraction() {
         lastForegroundInteraction = clock.wallNow()
+    }
+
+    internal suspend fun setAppearance(change: (OrionAppearance) -> OrionAppearance): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val config = preferences ?: return@withLock false
+            try {
+                mutableAppearance.value = config.updateAppearance(change)
+                true
+            } catch (_: java.io.IOException) {
+                false
+            }
+        }
     }
 
     internal suspend fun setSentinelEnabled(enabled: Boolean): Boolean =
@@ -483,7 +553,9 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
             publish(states)
             stage = OrionSubsystem.CONFIGURATION
             val config = preferences ?: OrionPreferencesStore.open(app).also { preferences = it }
-            configurationFormatVersion = config.read().formatVersion
+            val snapshot = config.read()
+            configurationFormatVersion = snapshot.formatVersion
+            mutableAppearance.value = snapshot.appearance
             states[OrionSubsystem.CONFIGURATION] = OrionHealthStatus.HEALTHY
             stage = OrionSubsystem.FIELD_KEYS
             val keys = AndroidKeystoreFieldKeyProvider.open(app)
@@ -519,8 +591,12 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
             sampleForceStop(config)
             voiceIngress?.closeConversation()
             voiceIngress = null
+            mutableTranscriptHistory.value = null
+            ambientReminderReview.reset()
             if (keyState == FieldKeyInitialization.READY) {
                 taskStorageReady = true
+                mutableTranscriptHistory.value = OrionTranscriptHistory(db, OrionFieldEncryption(keys), clock,
+                    taskStartupBarrier, { health.value.core.readiness }, { app.filesDir.usableSpace })
                 val kernel = OrionTaskKernel(db, OrionFieldEncryption(keys), clock, taskStartupBarrier, taskAdmissions,
                     { health.value.core.readiness }, { taskStorageReady })
                 taskKernel = kernel // Its ingress remains GATED by the actual barrier.

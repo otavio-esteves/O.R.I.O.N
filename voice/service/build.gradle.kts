@@ -1,4 +1,14 @@
 import java.security.MessageDigest
+import java.util.zip.ZipFile
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.provider.Property
+import org.gradle.api.tasks.Input
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
 
 plugins {
     alias(libs.plugins.android.library)
@@ -6,19 +16,39 @@ plugins {
 
 val neuralVoiceAar = providers.gradleProperty("orionNeuralVoiceAar").orNull?.let { rootProject.file(it) }
 val previewBuildType = "s21CortexPreview"
+val s21PreviewEnabled = providers.gradleProperty("orionS21CortexPreview").map(String::toBoolean).orElse(false)
 val ambientQualification = providers.gradleProperty("orionAmbientQualification").map(String::toBoolean).orElse(false)
+val ambientPreview = s21PreviewEnabled.get() && ambientQualification.get()
 val ambientSpeakerAar = providers.gradleProperty("orionAmbientSpeakerAar").orNull?.let { rootProject.file(it) }
+val ambientParakeetAar = providers.gradleProperty("orionAmbientParakeetAar").orNull?.let { rootProject.file(it) }
+check(ambientParakeetAar == null || (ambientQualification.get() && ambientSpeakerAar == null && neuralVoiceAar == null))
+val sherpaHash = if (ambientParakeetAar != null) "7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4"
+    else "e65fc8f60714f95649914bdab79d6c98a6bcd71c8417f12e17c44485fee3a610"
 val neuralApiDir = layout.buildDirectory.dir("orionNeuralVoiceApi")
-val neuralApi = (neuralVoiceAar ?: ambientSpeakerAar)?.let { input ->
-    tasks.register<Copy>("extractOrionNeuralVoiceApi") {
-        inputs.file(input).withPathSensitivity(PathSensitivity.NONE)
-        from(zipTree(input)) { include("classes.jar") }
-        into(neuralApiDir)
-        doFirst {
-            val hash = MessageDigest.getInstance("SHA-256")
-                .digest(input.readBytes()).joinToString("") { "%02x".format(it) }
-            check(hash == "e65fc8f60714f95649914bdab79d6c98a6bcd71c8417f12e17c44485fee3a610") {
-                "Unexpected Sherpa-ONNX Android runtime SHA-256."
+val neuralApi = (neuralVoiceAar ?: ambientSpeakerAar ?: ambientParakeetAar)?.let { input ->
+    tasks.register<ExtractOrionSherpaApi>("extractOrionNeuralVoiceApi") {
+        archive.set(input)
+        expectedSha256.set(sherpaHash)
+        destination.set(neuralApiDir)
+    }
+}
+
+abstract class ExtractOrionSherpaApi : DefaultTask() {
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val archive: RegularFileProperty
+    @get:Input abstract val expectedSha256: Property<String>
+    @get:OutputDirectory abstract val destination: DirectoryProperty
+
+    @TaskAction fun extract() {
+        val input = archive.get().asFile
+        val hash = MessageDigest.getInstance("SHA-256")
+            .digest(input.readBytes()).joinToString("") { "%02x".format(it) }
+        check(hash == expectedSha256.get()) { "Unexpected Sherpa-ONNX Android runtime SHA-256." }
+        val output = destination.file("classes.jar").get().asFile
+        output.parentFile.mkdirs()
+        ZipFile(input).use { zip ->
+            val classes = checkNotNull(zip.getEntry("classes.jar")) { "Missing Sherpa-ONNX classes.jar." }
+            zip.getInputStream(classes).use { stream ->
+                output.outputStream().use { stream.copyTo(it) }
             }
         }
     }
@@ -42,7 +72,7 @@ android {
     buildTypes {
         debug { ndk { abiFilters += setOf("arm64-v8a", "x86_64") } }
         release { ndk { abiFilters += "arm64-v8a" } }
-        if (neuralVoiceAar != null) {
+        if (neuralVoiceAar != null || ambientPreview) {
             create(previewBuildType) {
                 initWith(getByName("release"))
                 matchingFallbacks += "release"
@@ -52,15 +82,21 @@ android {
 }
 
 androidComponents.onVariants { variant ->
-    val ttsSource = if (variant.buildType == previewBuildType) "src/neural/kotlin" else "src/platform/kotlin"
+    val preview = variant.buildType == previewBuildType
+    val ambient = ambientQualification.get() && (variant.buildType == "debug" || preview && ambientPreview)
+    val ttsSource = if (preview && neuralVoiceAar != null) "src/neural/kotlin" else "src/platform/kotlin"
     variant.sources.kotlin!!.addStaticSourceDirectory(ttsSource)
-    if (variant.buildType == "debug" && ambientQualification.get()) {
+    if (ambient) {
         variant.sources.manifests.addStaticManifestFile("src/ambientQualification/AndroidManifest.xml")
         variant.sources.kotlin!!.addStaticSourceDirectory("src/ambientQualification/kotlin")
+        variant.sources.assets!!.addStaticSourceDirectory("src/ambientQualification/assets")
     } else variant.sources.kotlin!!.addStaticSourceDirectory("src/noAmbientQualification/kotlin")
-    val speakerSources = if (variant.buildType == "debug" && ambientSpeakerAar != null) "src/ambientSpeaker/kotlin"
+    val speakerSources = if (ambient && ambientSpeakerAar != null) "src/ambientSpeaker/kotlin"
         else "src/noAmbientSpeaker/kotlin"
     variant.sources.kotlin!!.addStaticSourceDirectory(speakerSources)
+    val parakeetSources = if (ambient && ambientParakeetAar != null) "src/ambientParakeet/kotlin"
+        else "src/noAmbientParakeet/kotlin"
+    variant.sources.kotlin!!.addStaticSourceDirectory(parakeetSources)
 }
 
 dependencies {
@@ -69,8 +105,14 @@ dependencies {
     }
     if (ambientSpeakerAar != null) {
         check(ambientQualification.get() && neuralVoiceAar == null)
-        add("debugCompileOnly", files(neuralApiDir.map { it.file("classes.jar") }).builtBy(checkNotNull(neuralApi)))
     }
+    if (ambientSpeakerAar != null || ambientParakeetAar != null) {
+        add("debugCompileOnly", files(neuralApiDir.map { it.file("classes.jar") }).builtBy(checkNotNull(neuralApi)))
+        if (ambientPreview) {
+            add("${previewBuildType}CompileOnly", files(neuralApiDir.map { it.file("classes.jar") }).builtBy(checkNotNull(neuralApi)))
+        }
+    }
+    if (ambientParakeetAar != null) androidTestImplementation(files(ambientParakeetAar))
     api(project(":voice:ipc"))
     implementation(project(":core:time"))
     implementation(libs.androidx.core)

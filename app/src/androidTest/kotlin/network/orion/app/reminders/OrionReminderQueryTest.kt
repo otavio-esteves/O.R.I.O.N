@@ -43,6 +43,7 @@ class OrionReminderQueryTest {
         val ids = (1..5).map { create(store) }.sortedBy { it.toString() }
         val before = count(db, "orion_domain_event_outbox")
         val first = query.get(GetReminders(limit = 2))
+        assertTrue(first.items.all { it.createdAt == Instant.ofEpochMilli(db.reminders().find(it.reminderId.toString())!!.createdAt) })
         assertEquals(ids.take(2), first.items.map { it.reminderId }); assertEquals(ids[1], first.next)
         val second = query.get(GetReminders(first.next, 2))
         assertEquals(ids.drop(2).take(2), second.items.map { it.reminderId })

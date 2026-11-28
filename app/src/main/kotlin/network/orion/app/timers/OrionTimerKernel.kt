@@ -191,7 +191,7 @@ internal class OrionTimerKernel(private val db: OrionDatabase, encryption: Orion
                 val timer = (OrionCreateTimerPreparer.prepare(CreateTimer(timerId, args.getString("title"), args.getLong("durationMillis"), key, trace))
                     as? CreateTimerPreparation.Ready)?.timer ?: return@mapNotNull unreadable()
                 if (stored.request != OrionCreateTimerActionStore.normalized(id, timer, stored.request.policyVersion)) return@mapNotNull unreadable()
-                OrionTimerPending(TimerConfirmation(id, stored.version, TimerOperation.CREATE, timer.title, timer.durationMillis),
+                OrionTimerPending(TimerConfirmation(id, stored.version, TimerOperation.CREATE, timer.title, timer.durationMillis, targetId = timerId),
                     create = OrionTimerActionPreview(timer, id, stored.version, fp, stored.request.policyVersion, stored.status))
             } else {
                 val op = TimerStatusOperation.CANCEL
@@ -200,7 +200,7 @@ internal class OrionTimerKernel(private val db: OrionDatabase, encryption: Orion
                 if (stored.request != OrionTimerStatusActionStore.normalized(id, change, stored.request.policyVersion)) return@mapNotNull unreadable()
                 val current = query.find(timerId)
                 val title = current?.title?.takeIf { current.state != TimerState.CANCELLED && current.version == change.expectedVersion }
-                OrionTimerPending(TimerConfirmation(id, stored.version, TimerOperation.valueOf(op.name), title, current?.durationMillis),
+                OrionTimerPending(TimerConfirmation(id, stored.version, TimerOperation.valueOf(op.name), title, current?.durationMillis, targetId = timerId),
                     change = OrionTimerStatusActionPreview(change, id, stored.version, fp, stored.request.policyVersion, stored.status))
             }
         } catch (_: org.json.JSONException) { unreadable() } catch (_: IllegalArgumentException) { unreadable() }

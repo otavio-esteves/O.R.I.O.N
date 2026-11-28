@@ -8,5 +8,6 @@
             android:exported="false"
             android:foregroundServiceType="microphone"
             android:process=":voice_session" />
+        <receiver android:name="network.orion.voice.service.OrionAmbientPauseReceiver" android:exported="false" />
     </application>
 </manifest>

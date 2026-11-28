@@ -36,7 +36,8 @@ interface OrionStorageMetadataDao {
     EventConsumerReceiptEntity::class, IngressEnvelopeEntity::class,
     OrionReminderSeriesEntity::class, OrionReminderOccurrenceEntity::class, ModelRegistryEntity::class,
     OrionMemoryIndexRow::class, OrionMemoryIndexState::class, OrionSentinelConsent::class,
-    OrionSentinelSuggestion::class, OrionSentinelFeedback::class], version = 13, exportSchema = true)
+    OrionSentinelSuggestion::class, OrionSentinelFeedback::class, OrionTranscriptHistoryControl::class,
+    OrionArchivedTranscript::class], version = 14, exportSchema = true)
 abstract class OrionDatabase : RoomDatabase() {
     abstract fun models(): OrionModelRegistryDao
     abstract fun metadata(): OrionStorageMetadataDao
@@ -53,6 +54,7 @@ abstract class OrionDatabase : RoomDatabase() {
     abstract fun events(): OrionEventDao
     abstract fun ingress(): OrionIngressDao
     abstract fun retention(): OrionRetentionDao
+    abstract fun transcriptHistory(): OrionTranscriptHistoryDao
 
     /** Performs disk I/O: call outside the UI thread. Failure never deletes the database. */
     fun verifyStructure() = runInTransaction {

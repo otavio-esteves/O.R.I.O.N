@@ -1,5 +1,6 @@
 package network.orion.core.orchestrator.chat
 
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
@@ -19,7 +20,7 @@ import network.orion.core.queries.tasks.GetTasks
 
 class OrionChatTurn(val id: UUID, val user: Boolean, val text: String, val proposal: CreateTask? = null,
     val origin: OrionMemoryOrigin = if (user) OrionMemoryOrigin.USER_DECLARED else OrionMemoryOrigin.SYSTEM_DERIVED,
-    val archiveId: UUID? = null, val usedSelectedMemory: Boolean = false) {
+    val archiveId: UUID? = null, val usedSelectedMemory: Boolean = false, val createdAt: Instant? = null) {
     override fun toString() = "OrionChatTurn(<redacted>)"
 }
 class OrionChatState(val turns: List<OrionChatTurn> = emptyList(), val draft: String = "",
@@ -33,7 +34,8 @@ class OrionChatState(val turns: List<OrionChatTurn> = emptyList(), val draft: St
  */
 class OrionChatController(private val scope: CoroutineScope, private val tasks: TaskGateway,
     private val device: DeviceInformationGateway, private val cortex: OrionChatCortex,
-    private val memory: OrionChatMemorySource = OrionChatMemorySource { emptyList() }) : AutoCloseable {
+    private val memory: OrionChatMemorySource = OrionChatMemorySource { emptyList() },
+    private val wallNow: (() -> Instant)? = null) : AutoCloseable {
     private val mutable = MutableStateFlow(OrionChatState())
     val state: StateFlow<OrionChatState> = mutable.asStateFlow()
     private var work: Job? = null
@@ -44,9 +46,11 @@ class OrionChatController(private val scope: CoroutineScope, private val tasks: 
     private fun patch(transform: (OrionChatState) -> OrionChatState) = mutable.update(transform)
     private fun append(user: Boolean, text: String, proposal: CreateTask? = null,
         origin: OrionMemoryOrigin = if (user) OrionMemoryOrigin.USER_DECLARED else OrionMemoryOrigin.SYSTEM_DERIVED,
-        usedSelectedMemory: Boolean = false) = patch {
-        OrionChatState((it.turns + OrionChatTurn(UUID.randomUUID(), user, text, proposal, origin, usedSelectedMemory = usedSelectedMemory)).takeLast(20), it.draft,
-            it.busy, it.cortex, it.notice, it.pending, it.canRetry)
+        usedSelectedMemory: Boolean = false) {
+        val turn = OrionChatTurn(UUID.randomUUID(), user, text, proposal, origin,
+            usedSelectedMemory = usedSelectedMemory, createdAt = wallNow?.invoke())
+        patch { OrionChatState((it.turns + turn).takeLast(20), it.draft,
+            it.busy, it.cortex, it.notice, it.pending, it.canRetry) }
     }
     private fun status(busy: Boolean = state.value.busy, cortex: String = state.value.cortex,
         notice: String? = null, retry: Boolean = false, draft: String = "") = patch {
@@ -145,7 +149,7 @@ class OrionChatController(private val scope: CoroutineScope, private val tasks: 
         launchOperation {
             retryInput = null
             // Remove proposal before admission; an uncertain admission must never be retried as inference.
-            patch { OrionChatState(it.turns.map { t -> if (t.id == turnId) OrionChatTurn(t.id, false, t.text, origin = t.origin, usedSelectedMemory = t.usedSelectedMemory) else t },
+            patch { OrionChatState(it.turns.map { t -> if (t.id == turnId) OrionChatTurn(t.id, false, t.text, origin = t.origin, usedSelectedMemory = t.usedSelectedMemory, createdAt = t.createdAt) else t },
                 it.draft, it.busy, it.cortex, it.notice, it.pending, false) }
             submit(command); reload()
         }

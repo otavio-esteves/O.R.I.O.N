@@ -13,7 +13,7 @@ enum class MemoryOperationOutcome { APPLIED, QUEUED, REJECTED, UNAVAILABLE, FORG
 
 /** Selected immutable display data. IDs/version are references, never confirmation authority. */
 class MemoryConfirmation(val actionId: UUID, val version: Long, val operation: MemoryOperation, val content: String?,
-    val allowSearchIndex: Boolean? = null) {
+    val allowSearchIndex: Boolean? = null, val targetId: UUID? = null) {
     override fun toString() = "MemoryConfirmation(<redacted>)"
 }
 
@@ -21,6 +21,7 @@ class MemoryConfirmation(val actionId: UUID, val version: Long, val operation: M
 interface MemoryGateway {
     suspend fun create(command: CreateMemory): CreateMemoryResult
     suspend fun change(command: MemoryStatusCommand): MemoryStatusResult
+    suspend fun find(id: UUID): MemorySummary?
     suspend fun list(request: GetMemories): MemoryPage?
     suspend fun search(request: SearchMemories): MemorySearchPage?
     suspend fun claims(request: GetMemoryClaims): List<MemoryClaimSummary>?

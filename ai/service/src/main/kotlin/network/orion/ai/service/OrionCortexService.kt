@@ -149,15 +149,18 @@ class OrionCortexService : Service() {
                     if (!hasCapacity(id)) return@guarded reply("CAPACITY_REACHED")
                     if (closing || unloading || active != null || loadedId != null) return@guarded reply("BUSY")
                     val owned = ParcelFileDescriptor.dup(fd.fileDescriptor)
-                    try { admit(request) } catch (failure: Exception) { owned.close(); throw failure }
-                    worker.execute { perform(request) {
+                    // BUSY must mean the request has not entered history and can be offered again.
+                    val reservation = OrionHeavyWorkReservation.tryAcquire(this@OrionCortexService) ?: run {
+                        owned.close()
+                        return@guarded reply("BUSY")
+                    }
+                    val load = Runnable { perform(request) {
                         var retained = false
                         try {
+                            nativeReservation = reservation
                             ensureActive(request)
                             require(hash(owned, size, request) == hash)
                             ensureActive(request)
-                            check(nativeReservation == null)
-                            nativeReservation = checkNotNull(OrionHeavyWorkReservation.tryAcquire(this@OrionCortexService))
                             val native = runtime ?: OrionLlamaRuntime().also { runtime = it }
                             ensureActive(request)
                             val path = "/proc/self/fd/${owned.fd}"
@@ -180,6 +183,15 @@ class OrionCortexService : Service() {
                             }
                         }
                     } }
+                    try {
+                        admit(request)
+                        worker.execute(load)
+                    } catch (failure: Exception) {
+                        reservation.close()
+                        owned.close()
+                        if (active === request) perform(request) { finish(request, "FAILED") }
+                        throw failure
+                    }
                     accepted(request)
                 }
             }

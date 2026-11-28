@@ -1,298 +1,266 @@
 package network.orion.feature.home
 
 import android.graphics.Canvas as AndroidCanvas
-import android.graphics.Color as AndroidColor
+import android.graphics.LinearGradient
+import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.Shader
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalInspectionMode
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.MotionDurationScale
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
-import kotlin.math.PI
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.roundToInt
-import kotlin.math.sin
-import kotlin.math.sqrt
-import kotlinx.coroutines.delay
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalWindowInfo
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
-private const val FULL_TURN = 6.2831855f
-private const val TURN_SECONDS = 32f
-private const val FRAME_INTERVAL_MS = 30L
-private const val DOT_COUNT = 1_680
-private const val SHADE_COUNT = 16
-private const val SIGNAL_SHADE_COUNT = 4
-private const val SIGNAL_CYCLE_SECONDS = 6.4f
-private const val SIGNAL_STEP_SECONDS = 0.11f
-private const val SIGNAL_LIFETIME_SECONDS = 0.48f
-private const val TOUCH_WAVE_SECONDS = 1.55f
-private const val BREATH_SECONDS = 7.5f
+data class OrionPresenceInk(val core: Color, val hot: Color, val mid: Color, val dim: Color, val light: Boolean, val cloudPalette: String = "GRAPHITE")
+enum class OrionPresenceMaterial { FILMS, CLOUDS }
+val LocalOrionPresenceInk = staticCompositionLocalOf<OrionPresenceInk?> { null }
+val LocalOrionPresenceMaterial = staticCompositionLocalOf { OrionPresenceMaterial.FILMS }
 
+private fun stageScale(width: Float, height: Float, density: Float, material: OrionPresenceMaterial): Float =
+    if (material == OrionPresenceMaterial.CLOUDS) minOf(width / 360f, height / 294f, 1.4f * density)
+    else minOf(width / 320f, height / 290f, 1.48f * density)
+
+/** The surface observes an interaction. It never requests the microphone or executes a command. */
 @Composable
-internal fun OrionGlobe(animate: Boolean, pose: OrionGlobePose, modifier: Modifier) {
-    val renderer = remember { OrionGlobeRenderer() }
-
-    LaunchedEffect(animate, pose) {
-        if (!animate) return@LaunchedEffect
-        val motion = coroutineContext[MotionDurationScale]
-        // Compose initializes the platform observer on first read, which can write snapshot state.
-        val initialScale = motion?.scaleFactor ?: 1f
-        snapshotFlow { motion?.scaleFactor ?: initialScale }.collectLatest { durationScale ->
-            pose.configureMotion(durationScale > 0f)
-            if (durationScale <= 0f) return@collectLatest
-            var previousFrame = withInfiniteAnimationFrameNanos { it }
+fun OrionPresence(
+    modifier: Modifier = Modifier,
+    posture: OrionPresencePosture = OrionPresencePosture.IDLE,
+    volume: Float = 0f,
+    editRevision: Int = 0,
+    paused: Boolean = false,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val ink = LocalOrionPresenceInk.current ?: OrionPresenceInk(
+        scheme.onBackground, lerp(scheme.primary, scheme.onBackground, .55f), scheme.primary,
+        lerp(scheme.primary, scheme.background, .6f), scheme.background.luminance() > .5f,
+    )
+    val material = LocalOrionPresenceMaterial.current
+    val motion = remember { OrionFilmMotion(posture) }
+    val layered = material == OrionPresenceMaterial.FILMS && LocalView.current.isHardwareAccelerated && !LocalInspectionMode.current
+    val painter = remember(ink,material,layered) {
+        if (layered) null else if (material == OrionPresenceMaterial.CLOUDS) orionCloudPainter(ink) else OrionFilmPainter(ink)
+    }
+    var surface by remember { mutableStateOf<OrionFilmSurface?>(null) }
+    var bounds by remember { mutableStateOf(IntSize.Zero) }
+    val deviceDensity = LocalDensity.current
+    val fit = stageScale(bounds.width.toFloat(),bounds.height.toFloat(),deviceDensity.density,material)
+    val amplitude by rememberUpdatedState(volume)
+    var paintTick by remember { mutableIntStateOf(0) }
+    var motionAllowed by remember { mutableStateOf(false) }
+    var previousEdit by remember { mutableIntStateOf(editRevision) }
+    var visible by remember { mutableStateOf(true) }
+    val lifecycle by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val active = visible && !paused && lifecycle.isAtLeast(Lifecycle.State.STARTED) && LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(editRevision) {
+        if (previousEdit != editRevision && active && motionAllowed) motion.edit()
+        previousEdit = editRevision
+    }
+    LaunchedEffect(active, posture, material, surface, fit, ink) {
+        fun present() {
+            if (layered) surface?.offer(motion,ink,fit) else paintTick++
+        }
+        if (!active) motion.release()
+        val systemMotion = coroutineContext[MotionDurationScale]
+        snapshotFlow { systemMotion?.scaleFactor ?: 1f }.collectLatest { scale ->
+            motionAllowed = scale > 0f
+            if (!motionAllowed) {
+                motion.advance(0f, posture, 0f, still = true)
+                present()
+                return@collectLatest
+            }
+            present()
+            if (!active) return@collectLatest
+            var previous = withInfiniteAnimationFrameNanos { it }
             while (true) {
-                delay(FRAME_INTERVAL_MS)
-                val frame = withInfiniteAnimationFrameNanos { it }
-                val elapsedSeconds = (frame - previousFrame).coerceAtMost(100_000_000L) / 1_000_000_000f
-                pose.advance(elapsedSeconds / durationScale)
-                previousFrame = frame
+                val interval = if (material == OrionPresenceMaterial.FILMS) 32_000_000L
+                    else if (posture == OrionPresencePosture.LISTENING || motion.interacting) 31_000_000L else 49_000_000L
+                // Most display ticks have no new film frame on a 90/120 Hz panel.
+                // Sleep for the quiet part and still present on a native vsync.
+                delay(interval / 1_000_000L - 8L)
+                var now = withInfiniteAnimationFrameNanos { it }
+                while (now - previous < interval) now = withInfiniteAnimationFrameNanos { it }
+                motion.advance((now - previous).coerceAtMost(90_000_000L) / (scale * 1_000_000_000f), posture, amplitude)
+                previous = now
+                present()
             }
         }
     }
-
-    Canvas(modifier) {
-        val radius = size.minDimension * 0.49f
-        drawIntoCanvas { canvas ->
-            renderer.draw(canvas.nativeCanvas, center, radius, pose)
-        }
-    }
-}
-
-internal class OrionGlobePose {
-    var yaw by mutableFloatStateOf(0f)
-        private set
-    var pitch by mutableFloatStateOf(0f)
-        private set
-    var signalTime by mutableFloatStateOf(0f)
-        private set
-    var breathTime by mutableFloatStateOf(0f)
-        private set
-    var touchAge by mutableFloatStateOf(TOUCH_WAVE_SECONDS)
-        private set
-    var touchOrigin = Offset.Zero
-        private set
-    var touchDepth = 1f
-        private set
-    private var spin = 0f
-    private var tilt = 0f
-    private var motionEnabled = true
-
-    fun configureMotion(enabled: Boolean) {
-        motionEnabled = enabled
-        if (!enabled) {
-            touchAge = TOUCH_WAVE_SECONDS
-            spin = 0f
-            tilt = 0f
-        }
-    }
-
-    fun advance(seconds: Float) {
-        val dragDecay = exp(-seconds * 6f)
-        val drift = (1f - dragDecay) / 6f
-        yaw = (yaw + seconds * FULL_TURN / TURN_SECONDS + spin * drift) % FULL_TURN
-        pitch = (pitch + tilt * drift).coerceIn(-1.2f, 1.2f)
-        spin *= dragDecay
-        tilt *= dragDecay
-        signalTime = (signalTime + seconds) % SIGNAL_CYCLE_SECONDS
-        breathTime = (breathTime + seconds) % BREATH_SECONDS
-        touchAge = (touchAge + seconds).coerceAtMost(TOUCH_WAVE_SECONDS)
-    }
-
-    fun touch(contact: Offset, radius: Float) {
-        spin = 0f
-        tilt = 0f
-        if (!motionEnabled || radius <= 0f || contact.getDistanceSquared() > radius * radius) return
-        val screen = Offset(contact.x, -contact.y) * (0.9f / radius)
-        // Undo pitch and yaw so the wave stays attached to the dots as the sphere turns.
-        val depth = sqrt(1f - screen.getDistanceSquared())
-        val y = screen.y * cos(pitch) + depth * sin(pitch)
-        val horizontalDepth = depth * cos(pitch) - screen.y * sin(pitch)
-        val x = screen.x * cos(yaw) - horizontalDepth * sin(yaw)
-        touchOrigin = Offset(x, y)
-        touchDepth = horizontalDepth * cos(yaw) + screen.x * sin(yaw)
-        touchAge = 0f
-    }
-
-    fun drag(radians: Offset, seconds: Float) {
-        yaw = (yaw + radians.x) % FULL_TURN
-        pitch = (pitch + radians.y).coerceIn(-1.2f, 1.2f)
-        if (!motionEnabled) return
-        val blend = (seconds * 22f).coerceAtMost(1f)
-        spin += ((radians.x / seconds).coerceIn(-2.8f, 2.8f) - spin) * blend
-        tilt += ((radians.y / seconds).coerceIn(-2f, 2f) - tilt) * blend
-    }
-}
-
-private class OrionGlobeRenderer {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
-    private val coordinates = Array(SHADE_COUNT + SIGNAL_SHADE_COUNT) { FloatArray(DOT_COUNT * 2) }
-    private val usedFloats = IntArray(coordinates.size)
-    private val colors = IntArray(coordinates.size) { shade ->
-        if (shade < SHADE_COUNT) {
-            val gray = 21 + 221 * shade / (SHADE_COUNT - 1)
-            AndroidColor.rgb(gray, gray, gray)
-        } else {
-            val signal = shade - SHADE_COUNT
-            AndroidColor.rgb(139 + 27 * signal, 169 + 23 * signal, 210 + 14 * signal)
-        }
-    }
-    private val signal = FloatArray(DOT_COUNT)
-    private val litFront = BooleanArray(DOT_COUNT)
-    private val projected = FloatArray(DOT_COUNT * 2)
-    private val links = FloatArray(signalPaths.sumOf { (it.points.size - 1) * 4 })
-
-    fun draw(canvas: AndroidCanvas, center: Offset, radius: Float, pose: OrionGlobePose) {
-        val yawCos = cos(pose.yaw)
-        val yawSin = sin(pose.yaw)
-        val pitchCos = cos(pose.pitch)
-        val pitchSin = sin(pose.pitch)
-        val breath = 1f + 0.012f * sin(FULL_TURN * pose.breathTime / BREATH_SECONDS)
-        val age = pose.touchAge / TOUCH_WAVE_SECONDS
-        val origin = pose.touchOrigin
-        val originDepth = pose.touchDepth
-        val waveRadiusSquared = 2.35f * age * age
-        val waveHalfWidth = 0.10f + 0.33f * age
-        val waveEnvelope = (1f - age) * (1f - age * 0.60f)
-        updateSignal(pose.signalTime)
-        usedFloats.fill(0)
-        litFront.fill(false)
-
-        // Group the projected dots by brightness so Canvas draws each shade in one batch.
-        for (index in sphere.indices) {
-            val point = sphere[index]
-            val x = point.x * yawCos + point.z * yawSin
-            val horizontalDepth = point.z * yawCos - point.x * yawSin
-            val y = point.y * pitchCos - horizontalDepth * pitchSin
-            val depth = horizontalDepth * pitchCos + point.y * pitchSin
-            val light = (-0.26f * x + 0.44f * y + 0.86f * depth).coerceIn(0f, 1f)
-            val ambient = 0.09f + 0.08f * (1f + depth)
-            val facing = ((depth + 0.04f) / 0.25f).coerceIn(0f, 1f)
-            val brightness = ambient + facing * (0.30f + 0.64f * light - ambient)
-            val wave = if (age < 1f) {
-                // Chord distance defines the same ring on the sphere without per-point trig.
-                val chordSquared = 2f - 2f * (point.x * origin.x + point.y * origin.y + point.z * originDepth)
-                val front = (1f - abs(chordSquared - waveRadiusSquared) / waveHalfWidth).coerceAtLeast(0f)
-                val echoRadius = waveRadiusSquared * 0.57f
-                val echo = (1f - abs(chordSquared - echoRadius) / waveHalfWidth).coerceAtLeast(0f)
-                maxOf(front * front, 0.34f * echo * echo) * waveEnvelope
-            } else 0f
-            val scale = radius * (breath + 0.034f * wave) / (1.03f - 0.16f * depth)
-            val screenX = center.x + x * scale
-            val screenY = center.y - y * scale
-            val energy = maxOf(signal[index], wave) * facing
-            val shade = if (depth > 0.07f && energy >= 0.20f) {
-                litFront[index] = true
-                projected[index * 2] = screenX
-                projected[index * 2 + 1] = screenY
-                SHADE_COUNT + (energy * SIGNAL_SHADE_COUNT).toInt().coerceAtMost(SIGNAL_SHADE_COUNT - 1)
-            } else {
-                ((brightness + 0.25f * energy - 0.08f) * (SHADE_COUNT - 1) / 0.87f)
-                    .roundToInt().coerceIn(0, SHADE_COUNT - 1)
-            }
-
-            val offset = usedFloats[shade]
-            coordinates[shade][offset] = screenX
-            coordinates[shade][offset + 1] = screenY
-            usedFloats[shade] = offset + 2
-        }
-
-        drawLinks(canvas, radius)
-        for (shade in colors.indices) {
-            val count = usedFloats[shade]
-            if (count == 0) continue
-            paint.color = colors[shade]
-            paint.strokeWidth = radius * if (shade < SHADE_COUNT) {
-                0.009f + 0.017f * shade / (SHADE_COUNT - 1)
-            } else {
-                0.021f + 0.004f * (shade - SHADE_COUNT)
-            }
-            canvas.drawPoints(coordinates[shade], 0, count, paint)
-        }
-    }
-
-    private fun updateSignal(time: Float) {
-        signal.fill(0f)
-        for (path in signalPaths) {
-            var age = (time + path.phase) % SIGNAL_CYCLE_SECONDS
-            for (point in path.points) {
-                if (age < 0f) break
-                if (age < SIGNAL_LIFETIME_SECONDS) {
-                    val rise = (age / 0.08f).coerceAtMost(1f)
-                    val fall = 1f - age / SIGNAL_LIFETIME_SECONDS
-                    val strength = (1.4f * rise * fall * fall).coerceAtMost(1f)
-                    signal[point] = maxOf(signal[point], strength)
+    Box(modifier.onSizeChanged { bounds = it }.onGloballyPositioned { visible = !it.boundsInWindow().isEmpty }
+        .pointerInput(motion, active, motionAllowed, material) {
+            if (!active || !motionAllowed) return@pointerInput
+            try {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val radius = stageScale(size.width.toFloat(), size.height.toFloat(), density, material) *
+                        (if (material == OrionPresenceMaterial.CLOUDS) 128f else OrionFilmMesh.RADIUS)
+                    if (radius <= 0f) return@awaitEachGesture
+                    val x = (down.position.x - size.width*.5f)/radius
+                    val y = (down.position.y - size.height*.5f)/radius
+                    val cloud = material == OrionPresenceMaterial.CLOUDS
+                    if (!cloud && x*x+y*y > 1.035f*1.035f) return@awaitEachGesture
+                    motion.contact(x,y,cloud)
+                    do {
+                        val event = awaitPointerEvent(PointerEventPass.Final)
+                        val finger = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!finger.pressed || finger.isConsumed) break
+                        motion.contact((finger.position.x-size.width*.5f)/radius, (finger.position.y-size.height*.5f)/radius, cloud)
+                    } while (true)
+                    motion.release()
                 }
-                age -= SIGNAL_STEP_SECONDS
+            } finally {
+                motion.release()
+            }
+        }) {
+        if (layered) {
+            if (fit > 0f) {
+                AndroidView(
+                    factory = { context -> OrionFilmSurface(context).also { surface = it } },
+                    modifier = Modifier.align(Alignment.Center).size(with(deviceDensity) { (260f*fit).toDp() }),
+                    onReset = null,
+                    onRelease = {
+                        it.close()
+                        if (surface === it) surface = null
+                    },
+                    update = {},
+                )
+            }
+        } else {
+            Canvas(Modifier.fillMaxSize().graphicsLayer()) {
+                // Observe at draw time so the Canvas fallback invalidates only its own layer.
+                @Suppress("UNUSED_VARIABLE") val frame = paintTick
+                if (fit > 0f) drawIntoCanvas {
+                    val canvas = it.nativeCanvas
+                    val save = canvas.save()
+                    canvas.translate(size.width*.5f, size.height*.5f)
+                    val scale = if (material == OrionPresenceMaterial.CLOUDS) fit else motion.breathingScale * fit
+                    canvas.scale(scale,scale)
+                    painter?.draw(canvas, motion, scale)
+                    canvas.restoreToCount(save)
+                }
             }
         }
-    }
-
-    private fun drawLinks(canvas: AndroidCanvas, radius: Float) {
-        var count = 0
-        for (path in signalPaths) {
-            for (step in 1 until path.points.size) {
-                val from = path.points[step - 1]
-                val to = path.points[step]
-                if (!litFront[from] || !litFront[to]) continue
-                links[count++] = projected[from * 2]
-                links[count++] = projected[from * 2 + 1]
-                links[count++] = projected[to * 2]
-                links[count++] = projected[to * 2 + 1]
-            }
-        }
-        if (count == 0) return
-        paint.color = 0x626991C5
-        paint.strokeWidth = (radius * 0.004f).coerceAtLeast(1f)
-        canvas.drawLines(links, 0, count, paint)
     }
 }
 
-private data class SpherePoint(val x: Float, val y: Float, val z: Float)
+internal interface OrionPresencePainter { fun draw(canvas: AndroidCanvas, motion: OrionFilmMotion, pixelsPerUnit: Float) }
 
-private val sphere = List(DOT_COUNT) { index ->
-    val y = 1f - 2f * (index + 0.5f) / DOT_COUNT
-    val ring = sqrt(1f - y * y)
-    val azimuth = index * PI * (3.0 - sqrt(5.0))
-    SpherePoint(ring * cos(azimuth).toFloat(), y, ring * sin(azimuth).toFloat())
-}
+private fun Color.tone(alpha: Float) = copy(alpha = alpha).toArgb()
 
-private data class SignalPath(val points: IntArray, val phase: Float)
-
-// Fibonacci index offsets are candidate neighbors. Choose the closest forward point once.
-private val neighborOffsets = intArrayOf(8, 13, 21, 34, 55, 89)
-private val signalSeeds = intArrayOf(153, 254, 371, 497, 627, 755, 882, 996, 1116, 1243, 1376, 1472)
-private val signalPaths = signalSeeds.mapIndexed { index, seed ->
-    val direction = if (index % 2 == 0) 1 else -1
-    val route = mutableListOf(seed)
-    while (route.size < 14) {
-        val current = route.last()
-        val origin = sphere[current]
-        var nearest = -1
-        var greatestDot = 0.98f
-        for (offset in neighborOffsets) {
-            val candidate = current + direction * offset
-            if (candidate !in sphere.indices) continue
-            val target = sphere[candidate]
-            val dot = origin.x * target.x + origin.y * target.y + origin.z * target.z
-            if (dot > greatestDot) {
-                nearest = candidate
-                greatestDot = dot
-            }
-        }
-        if (nearest < 0) break
-        route += nearest
+internal class OrionFilmPainter(private val ink: OrionPresenceInk) : OrionPresencePainter {
+    private val mesh = OrionFilmMesh()
+    private val path = Path()
+    private val pen = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
+    private val radius = OrionFilmMesh.RADIUS
+    private val ring = LinearGradient(-radius, -radius*.58f, radius, radius*.58f,
+        intArrayOf(ink.hot.tone(.48f), ink.mid.tone(.23f), ink.dim.tone(.4f), ink.hot.tone(.54f)),
+        floatArrayOf(0f,.42f,.78f,1f), Shader.TileMode.CLAMP)
+    private val skins = Array(3) { arrayOfNulls<LinearGradient>(256) }
+    private fun skin(sheet: Int): LinearGradient {
+        val key = (mesh.glint*255f+.5f).toInt().coerceIn(0,255)
+        skins[sheet][key]?.let { return it }
+        val strength = mesh.strength(sheet)
+        val center = key/255f
+        return LinearGradient(-radius,28f,radius,-28f,
+            intArrayOf(ink.dim.tone(.055f), ink.mid.tone(.12f*strength),
+                ink.hot.tone((if (ink.light) .24f else .29f)*strength), ink.mid.tone(.12f*strength), ink.dim.tone(.055f)),
+            floatArrayOf(0f,center-.19f,center,center+.16f,1f),Shader.TileMode.CLAMP
+        ).also { skins[sheet][key] = it }
     }
-    SignalPath(route.toIntArray(), index * SIGNAL_CYCLE_SECONDS / signalSeeds.size)
+    private val strokes = OrionFilmStrokes(ink.mid.toArgb(), ink.core.toArgb(), ink.hot.toArgb())
+    private val gleam = LinearGradient(0f,0f,1f,0f, intArrayOf(ink.core.tone(0f),ink.core.toArgb(),ink.core.tone(0f)),
+        floatArrayOf(0f,.54f,1f),Shader.TileMode.CLAMP)
+    private val matrix = Matrix()
+    private val transform = floatArrayOf(1f,0f,0f,0f,1f,0f,0f,0f,1f)
+    private val brightStrands = intArrayOf(1,3,6)
+
+    override fun draw(canvas: AndroidCanvas, motion: OrionFilmMotion, pixelsPerUnit: Float) {
+        pen.shader = ring
+        pen.style = Paint.Style.STROKE
+        pen.strokeWidth = .82f
+        pen.alpha = 255
+        canvas.drawCircle(0f,0f,radius,pen)
+        for (i in 0..2) {
+            mesh.project(i,motion)
+            pen.shader = skin(i)
+            pen.alpha = 255
+            pen.style = Paint.Style.FILL
+            val last = OrionFilmMesh.COLUMNS-1
+            val back = mesh.strands.last()
+            trace(mesh.strands.first(),0,last)
+            for (r in 1 until OrionFilmMesh.ROWS) path.lineTo(mesh.strands[r][2*last],mesh.strands[r][2*last+1])
+            for (c in last-1 downTo 0) path.lineTo(back[2*c],back[2*c+1])
+            for (r in OrionFilmMesh.ROWS-2 downTo 1) path.lineTo(mesh.strands[r][0],mesh.strands[r][1])
+            path.close()
+            canvas.drawPath(path,pen)
+            strokes.prepare(mesh, pixelsPerUnit)
+            pen.shader = null
+            pen.color = android.graphics.Color.WHITE
+            canvas.drawVertices(AndroidCanvas.VertexMode.TRIANGLE_STRIP, strokes.vertices.size,
+                strokes.vertices, 0, null, 0, strokes.colors, 0, strokes.indices, 0, strokes.indices.size, pen)
+        }
+        val first = (mesh.gleamCenter-8).coerceAtLeast(0)
+        val last = (mesh.gleamCenter+8).coerceAtMost(OrionFilmMesh.COLUMNS-1)
+        val spine = mesh.strands[3]
+        val dx = spine[2*last]-spine[2*first]
+        val dy = spine[2*last+1]-spine[2*first+1]
+        transform[0] = dx; transform[1] = -dy; transform[2] = spine[2*first]
+        transform[3] = dy; transform[4] = dx; transform[5] = spine[2*first+1]
+        matrix.setValues(transform)
+        gleam.setLocalMatrix(matrix)
+        pen.style = Paint.Style.STROKE
+        pen.shader = gleam
+        pen.strokeWidth = .77f
+        pen.alpha = (255*mesh.gleamIntensity).roundToInt()
+        for (r in brightStrands) {
+            trace(mesh.strands[r],first,last)
+            canvas.drawPath(path,pen)
+        }
+    }
+
+    private fun trace(points: FloatArray, first: Int, last: Int) {
+        path.rewind()
+        path.moveTo(points[2*first],points[2*first+1])
+        for (c in first+1..last) path.lineTo(points[2*c],points[2*c+1])
+    }
 }

@@ -10,9 +10,12 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val VOICE_ASSETS = "orion_voice/pt_br"
+internal const val ORION_PROCESSING_REPLY = "Só um instante."
 private val batteryReply = Regex("Bateria em ([0-9]{1,3}) por cento\\.")
 private val taskCountReply = Regex("Você tem ([0-9]{1,3}) tarefas abertas\\.")
 private val fixedReplies = mapOf(
+    ORION_PROCESSING_REPLY to "processing",
+    ORION_AMBIENT_PRESENCE_REPLY to "presence",
     "Revise e confirme o pedido na tela Tarefas." to "confirmation",
     "Bateria indisponível." to "battery_unavailable",
     "Abra o O.R.I.O.N. e tente novamente." to "try_again",
@@ -37,6 +40,10 @@ private fun numberedClip(pattern: Regex, text: String, folder: String): String? 
 internal suspend fun playOrionBundledVoiceReply(context: Context, text: String): Boolean {
     val asset = orionBundledVoiceAsset(text) ?: return false
 
+    return playOrionVoiceAsset(context, asset)
+}
+
+internal suspend fun playOrionVoiceAsset(context: Context, asset: String): Boolean {
     return withContext(Dispatchers.Main.immediate) {
         val player = MediaPlayer()
         val finished = CompletableDeferred<Unit>()

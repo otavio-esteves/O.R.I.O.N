@@ -1,11 +1,15 @@
 #include <jni.h>
 #include <android/log.h>
+#include <android/api-level.h>
+#include <malloc.h>
 #include <fcntl.h>
 #include <unistd.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <memory>
@@ -19,8 +23,11 @@ namespace {
 using Clock = std::chrono::steady_clock;
 constexpr jsize max_samples = 16'000 * 8;
 constexpr size_t max_transcript_bytes = 4096;
+constexpr jsize vad_model_bytes = 885'098;
+constexpr jsize vad_frame_samples = 512;
 std::atomic<jlong> cancelled_through{0};
 std::mutex model_lock;
+std::once_flag whisper_logging;
 
 struct Decode {
     jlong id;
@@ -34,10 +41,40 @@ bool should_abort(void *context) {
 
 void discard_log(enum ggml_log_level, const char *, void *) {}
 
+void use_private_logging() {
+    std::call_once(whisper_logging, [] { whisper_log_set(discard_log, nullptr); });
+}
+
+struct ModelBytes {
+    const jbyte *bytes;
+    size_t remaining;
+
+    static size_t read(void *opaque, void *output, size_t count) {
+        auto &input = *static_cast<ModelBytes *>(opaque);
+        const auto copied = std::min(count, input.remaining);
+        std::memcpy(output, input.bytes, copied);
+        input.bytes += copied;
+        input.remaining -= copied;
+        return copied;
+    }
+
+    static bool eof(void *opaque) {
+        return static_cast<ModelBytes *>(opaque)->remaining == 0;
+    }
+
+    static void close(void *) {}
+};
+
 void filter_synthesis_log(const __android_log_message *message) {
     if (message->tag != nullptr && std::strcmp(message->tag, "sherpa-onnx") == 0) return;
     __android_log_logd_logger(message);
 }
+}
+
+extern "C" JNIEXPORT jboolean JNICALL
+Java_network_orion_voice_service_OrionWhisper_releaseUnusedPages(JNIEnv *, jobject) {
+    if (android_get_device_api_level() >= 34 && mallopt(M_PURGE_ALL, 0) != 0) return JNI_TRUE;
+    return mallopt(M_PURGE, 0) != 0 ? JNI_TRUE : JNI_FALSE;
 }
 
 extern "C" JNIEXPORT jint JNICALL
@@ -81,7 +118,7 @@ Java_network_orion_voice_service_OrionWhisper_cancel(JNIEnv *, jobject, jlong id
 
 extern "C" JNIEXPORT jbyteArray JNICALL
 Java_network_orion_voice_service_OrionWhisper_transcribe(
-        JNIEnv *env, jobject, jlong id, jstring model_path, jshortArray pcm) {
+        JNIEnv *env, jobject, jlong id, jstring model_path, jshortArray pcm, jboolean ambient) {
     try {
         std::lock_guard<std::mutex> guard(model_lock);
         Decode decode{id, Clock::now() + std::chrono::seconds(21)};
@@ -95,7 +132,7 @@ Java_network_orion_voice_service_OrionWhisper_transcribe(
         waveform.reserve(length);
         for (const auto sample : raw) waveform.push_back(sample / 32768.0f);
 
-        whisper_log_set(discard_log, nullptr);
+        use_private_logging();
         const char *path = env->GetStringUTFChars(model_path, nullptr);
         if (path == nullptr) return nullptr;
         auto model_parameters = whisper_context_default_params();
@@ -105,14 +142,29 @@ Java_network_orion_voice_service_OrionWhisper_transcribe(
         std::unique_ptr<whisper_context, decltype(&whisper_free)> context(model, &whisper_free);
         if (!context || should_abort(&decode)) return nullptr;
 
-        auto parameters = whisper_full_default_params(WHISPER_SAMPLING_GREEDY);
-        parameters.n_threads = 2;
-        // Whisper Small needs less encoder work when the context follows the captured audio.
-        // One encoder position covers 320 PCM samples. Keep another 2.4 seconds of padding.
         const bool small_model = whisper_model_n_audio_layer(context.get()) == 12;
+        const bool ambient_small = ambient == JNI_TRUE && small_model;
+        auto parameters = whisper_full_default_params(
+                ambient_small ? WHISPER_SAMPLING_BEAM_SEARCH : WHISPER_SAMPLING_GREEDY);
+        parameters.n_threads = ambient_small ? 4 : 2;
+        // Whisper Small needs less encoder work when the context follows the captured audio.
+        // One encoder position covers 320 PCM samples.
         parameters.audio_ctx = small_model ? std::max(320, static_cast<int>(length / 320) + 120) : 768;
-        if (small_model) parameters.initial_prompt = "Orion";
         parameters.max_tokens = 64;
+        if (ambient_small) {
+            double sum_squares = 0;
+            for (const float sample : waveform) sum_squares += sample * sample;
+            const double rms = std::sqrt(sum_squares / length);
+            const double gain = std::clamp(0.04 / std::max(rms, 0.0001), 1.0, 8.0);
+            for (float &sample : waveform) {
+                sample = std::clamp(static_cast<float>(sample * gain), -1.0f, 1.0f);
+            }
+            parameters.audio_ctx = std::max(128, (length + 319) / 320 + 64);
+            parameters.beam_search.beam_size = 3;
+            parameters.max_tokens = 128;
+        } else if (small_model) {
+            parameters.initial_prompt = "Orion";
+        }
         parameters.temperature_inc = 0.0f;
         parameters.language = "pt";
         parameters.no_context = true;
@@ -139,4 +191,53 @@ Java_network_orion_voice_service_OrionWhisper_transcribe(
     } catch (...) {
         return nullptr;
     }
+}
+
+extern "C" JNIEXPORT jlong JNICALL
+Java_network_orion_voice_service_OrionSileroVadNative_create(JNIEnv *env, jobject, jbyteArray model) {
+    if (model == nullptr || env->GetArrayLength(model) != vad_model_bytes) return 0;
+    jbyte *bytes = env->GetByteArrayElements(model, nullptr);
+    if (bytes == nullptr) return 0;
+    whisper_vad_context *vad = nullptr;
+    try {
+        use_private_logging();
+        ModelBytes input{bytes, vad_model_bytes};
+        whisper_model_loader loader{&input, ModelBytes::read, ModelBytes::eof, ModelBytes::close};
+        auto parameters = whisper_vad_default_context_params();
+        parameters.n_threads = 1;
+        parameters.use_gpu = false;
+        vad = whisper_vad_init_with_params(&loader, parameters);
+    } catch (...) {
+        // The caller can degrade to the built-in capture detector.
+    }
+    env->ReleaseByteArrayElements(model, bytes, JNI_ABORT);
+    return reinterpret_cast<jlong>(vad);
+}
+
+extern "C" JNIEXPORT jfloat JNICALL
+Java_network_orion_voice_service_OrionSileroVadNative_evaluate(JNIEnv *env, jobject, jlong handle, jshortArray pcm) {
+    auto *vad = reinterpret_cast<whisper_vad_context *>(handle);
+    if (vad == nullptr || pcm == nullptr || env->GetArrayLength(pcm) != vad_frame_samples) return -1.0f;
+    try {
+        std::array<jshort, vad_frame_samples> raw;
+        env->GetShortArrayRegion(pcm, 0, raw.size(), raw.data());
+        if (env->ExceptionCheck()) return -1.0f;
+        std::array<float, vad_frame_samples> samples;
+        std::transform(raw.begin(), raw.end(), samples.begin(), [](jshort sample) { return sample / 32768.0f; });
+        if (!whisper_vad_detect_speech_no_reset(vad, samples.data(), samples.size()) ||
+                whisper_vad_n_probs(vad) != 1) return -1.0f;
+        return whisper_vad_probs(vad)[0];
+    } catch (...) {
+        return -1.0f;
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_network_orion_voice_service_OrionSileroVadNative_reset(JNIEnv *, jobject, jlong handle) {
+    if (handle != 0) whisper_vad_reset_state(reinterpret_cast<whisper_vad_context *>(handle));
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_network_orion_voice_service_OrionSileroVadNative_release(JNIEnv *, jobject, jlong handle) {
+    if (handle != 0) whisper_vad_free(reinterpret_cast<whisper_vad_context *>(handle));
 }

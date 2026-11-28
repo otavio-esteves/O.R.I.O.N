@@ -8,6 +8,8 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.os.BatteryManager
+import android.os.PowerManager
 import android.service.voice.VoiceInteractionService
 import android.service.voice.VoiceInteractionSession
 import android.view.View
@@ -24,6 +26,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import network.orion.voice.ipc.OrionPowerNotice
 
 /** Handles an explicit tap inside the Android assistant window in :voice_session. */
 internal class OrionVoiceInteractionSession(context: Context) : VoiceInteractionSession(context) {
@@ -126,8 +129,13 @@ internal class OrionVoiceInteractionSession(context: Context) : VoiceInteraction
     private fun mayCapture() = shown && windowFocused && assistantAvailable() && hasRecordingPermission()
 
     private fun startCapture() {
-        if (capture != null || !mayCapture() || !hasMicrophone() || !OrionVoiceModel.present(app)) {
+        if (capture != null || !mayCapture() || !hasMicrophone() || !OrionVoiceModel.availableForVoice(app)) {
             render()
+            return
+        }
+        // Route a user tap to MAIN's existing consent UI. Only the Core can admit the requested work.
+        if (needsPowerDialog()) {
+            openApp(enterVoice = true)
             return
         }
         notice = null
@@ -161,10 +169,17 @@ internal class OrionVoiceInteractionSession(context: Context) : VoiceInteraction
         notice = null
     }
 
-    private fun openApp() {
+    private fun needsPowerDialog(): Boolean = try {
+        val power = app.getSystemService(PowerManager::class.java)
+        val battery = app.getSystemService(BatteryManager::class.java)?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        battery !in 21..100 || power?.currentThermalStatus !in 0..1 || power?.isPowerSaveMode != false
+    } catch (_: RuntimeException) { true }
+
+    private fun openApp(enterVoice: Boolean = false) {
         if (!shown || !windowFocused || !assistantAvailable()) return
         clearCapture()
-        val launcher = app.packageManager.getLaunchIntentForPackage(app.packageName)
+        val launcher = if (enterVoice) android.content.Intent().setClassName(app.packageName, OrionPowerNotice.ASSISTANT_TALK_COMPONENT)
+            else app.packageManager.getLaunchIntentForPackage(app.packageName)
         if (launcher?.component?.packageName == app.packageName) {
             try {
                 startAssistantActivity(launcher)
@@ -182,7 +197,7 @@ internal class OrionVoiceInteractionSession(context: Context) : VoiceInteraction
         val ui = panel ?: return
         val active = shown && windowFocused
         val busy = capture != null && state?.terminal != true
-        val modelReady = OrionVoiceModel.present(app)
+        val modelReady = OrionVoiceModel.availableForVoice(app)
         val microphone = hasMicrophone()
         val permission = hasRecordingPermission()
         ui.talk.isEnabled = active && capture == null && modelReady && microphone && permission
@@ -226,7 +241,7 @@ internal class OrionVoiceInteractionSession(context: Context) : VoiceInteraction
             state = OrionVoiceSessionState.CANCELLED
             render()
         }
-        val open = button(R.string.orion_assistant_open_app, ::openApp)
+        val open = button(R.string.orion_assistant_open_app) { openApp() }
 
         init {
             orientation = VERTICAL

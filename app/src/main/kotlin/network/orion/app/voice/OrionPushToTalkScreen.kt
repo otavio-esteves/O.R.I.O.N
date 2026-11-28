@@ -1,5 +1,7 @@
 package network.orion.app.voice
 
+import network.orion.feature.home.OrionPresence
+import network.orion.feature.home.OrionPresencePosture
 import android.Manifest
 import android.content.*
 import android.content.pm.PackageManager
@@ -10,17 +12,25 @@ import android.os.RemoteException
 import android.view.ViewTreeObserver
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -28,8 +38,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import network.orion.app.ai.OrionS21CortexPreview
 import network.orion.app.reminders.formatReminderTime
@@ -50,23 +63,34 @@ internal fun OrionPushToTalkScreen(
     reminders: ReminderGateway,
     openTasks: () -> Unit,
     openReminders: () -> Unit,
+    openHistory: () -> Unit,
+    openWriting: (String?) -> Unit = {},
+    startWithVoice: Boolean = false,
+    onVoiceStartHandled: () -> Unit = {},
+    onCancel: () -> Unit = {},
+    onSubmitReview: (String) -> Unit = { openWriting(it) },
 ) {
     val context = LocalContext.current
     val view = LocalView.current
+    val window = LocalWindowInfo.current
+    val windowFocus = remember(window) { snapshotFlow { window.isWindowFocused } }
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<OrionVoiceSessionState?>(null) }
     var reply by remember { mutableStateOf<String?>(null) }
     var confirm by remember { mutableStateOf(false) }
-    var modelPresent by remember { mutableStateOf(OrionVoiceModel.present(context)) }
+    var modelPresent by remember { mutableStateOf(OrionVoiceModel.availableForVoice(context)) }
     val modelBundled = remember(context) { OrionVoiceModel.bundled(context) }
     var importing by remember { mutableStateOf(false) }
     var reviewingReminder by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     val cortexNotice by OrionS21CortexPreview.notice.collectAsState()
+    val power = (context.applicationContext as network.orion.app.OrionApplication).mainRuntime?.interactivePower
     val controller = remember(context, view, lifecycle, transcriptPreview) {
         OrionPushToTalkController(context, transcriptPreview, {
             lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && view.isShown && view.hasWindowFocus()
-        }) { next, text, review ->
+        }, beforeTurn = { id, proceed ->
+            scope.launch { proceed(power?.forVoice(id) == true) }
+        }, releaseTurn = { id -> power?.releaseVoice(id) }) { next, text, review ->
             state = next
             reply = text ?: reply
             confirm = review || confirm
@@ -80,23 +104,42 @@ internal fun OrionPushToTalkScreen(
     val spokenReminder by controller.reminder.collectAsState()
     val reminder = remember(state, spokenReminder, reminders) {
         if (state != OrionVoiceSessionState.SUCCEEDED) null else spokenReminder?.let {
-            val id = UUID.randomUUID()
-            reminders.prepareCreate(id, it.title, it.afterMinutes, id, UUID.randomUUID())
+            it.prepare(reminders, UUID.randomUUID(), UUID.randomUUID())
         }
     }
+    var awaitingPermission by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var denied by remember { mutableStateOf(false) }
+    val volume by controller.volume.collectAsState()
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         voiceHealth(false)
-        message = if (granted) "Microfone autorizado. Toque em Falar ou Iniciar conversa." else "Autorize o microfone para usar a voz."
+        val requested = awaitingPermission
+        awaitingPermission = null
+        denied = !granted
+        message = if (granted) null else "Autorize o microfone para usar a voz."
+        if (granted && requested != null) {
+            scope.launch {
+                if (awaitVoiceFocus(lifecycle, windowFocus)) controller.begin(requested)
+            }
+        }
     }
     fun startVoice(conversing: Boolean) {
+        if (awaitingPermission != null) return
         message = null
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            awaitingPermission = conversing
             permission.launch(Manifest.permission.RECORD_AUDIO)
             return
         }
+        denied = false
         reply = null
         confirm = false
         controller.begin(conversing)
+    }
+    LaunchedEffect(startWithVoice) {
+        if (!startWithVoice) return@LaunchedEffect
+        val focused = awaitVoiceFocus(lifecycle, windowFocus)
+        onVoiceStartHandled()
+        if (focused && modelPresent) startVoice(conversing = false)
     }
     fun installModel(install: suspend () -> Boolean) {
         if (importing) return
@@ -105,7 +148,7 @@ internal fun OrionPushToTalkScreen(
         scope.launch {
             try {
                 val imported = install()
-                modelPresent = OrionVoiceModel.present(context)
+                modelPresent = OrionVoiceModel.availableForVoice(context)
                 voiceHealth(false)
                 message = if (imported) "Modelo de voz instalado." else "Não foi possível instalar o modelo. Verifique o arquivo e o espaço livre."
             } finally {
@@ -124,10 +167,12 @@ internal fun OrionPushToTalkScreen(
             confirm = false
         }
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME || event == Lifecycle.Event.ON_PAUSE) controller.refreshForeground()
             if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_PAUSE && controller.conversation.value)
                 leaveVoiceScreen()
         }
         val windowObserver = ViewTreeObserver.OnWindowFocusChangeListener { focused ->
+            controller.refreshForeground()
             if (!focused && controller.conversation.value) leaveVoiceScreen()
         }
         val tree = view.viewTreeObserver
@@ -140,102 +185,162 @@ internal fun OrionPushToTalkScreen(
             controller.close()
         }
     }
-    if (conversation) DisposableEffect(view) {
+    val busy = state?.terminal == false
+    if (conversation || busy) DisposableEffect(view) {
         val previous = view.keepScreenOn
         view.keepScreenOn = true
         onDispose { view.keepScreenOn = previous }
     }
-    val busy = state?.terminal == false
     val recording = state == OrionVoiceSessionState.LISTENING
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
+    val status = message ?: cortexNotice.takeIf { state == OrionVoiceSessionState.WAITING_FOR_CORE }
+        ?: state?.let(::voiceStatus)
+    fun reviewReminder() {
+        val request = reminder ?: return
+        if (reviewingReminder) return
+        reviewingReminder = true
+        scope.launch {
+            try {
+                when (reminders.create(request)) {
+                    CreateReminderResult.QUEUED -> openReminders()
+                    CreateReminderResult.REJECTED -> message = "Revise o pedido e tente novamente."
+                    CreateReminderResult.UNAVAILABLE -> message = "O lembrete está indisponível agora."
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                message = "Abra Lembretes para verificar o estado do pedido."
+            } finally {
+                reviewingReminder = false
+            }
+        }
+    }
+    val fromHome = androidx.compose.runtime.saveable.rememberSaveable { startWithVoice }
+    if (fromHome) {
+        OrionVoicePresencePage(
+            state, awaitingPermission != null, denied, modelPresent, status, transcript, reply,
+            confirm || reminder != null, volume,
+            listen = { onVoiceStartHandled(); startVoice(false) },
+            finish = controller::finishCapture,
+            stop = {
+                onVoiceStartHandled()
+                awaitingPermission = null
+                controller.close()
+                state = OrionVoiceSessionState.CANCELLED
+                confirm = false
+                reply = null
+            },
+            cancel = { controller.close(); onCancel() },
+            write = {
+                val draft = transcript?.takeIf { state == OrionVoiceSessionState.CORE_UNAVAILABLE || state == OrionVoiceSessionState.FAILED }
+                controller.close()
+                openWriting(draft)
+            },
+            submit = onSubmitReview,
+            review = { if (reminder != null) reviewReminder() else openTasks() },
+            reviewBusy = reviewingReminder,
+        )
+        return
+    }
     Column(
-        Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 24.dp),
+        Modifier.fillMaxWidth().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Voz", style = MaterialTheme.typography.headlineSmall)
-        Text(
-            if (OrionS21CortexPreview.enabled)
-                "Faça uma pergunta ou peça para consultar a bateria e suas tarefas."
-            else "Consulte a bateria, conte as tarefas abertas ou prepare uma nova tarefa.",
-            color = colors.onSurfaceVariant,
-            style = typography.bodyMedium,
-        )
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            color = colors.surfaceContainerLow,
-            shape = MaterialTheme.shapes.medium,
-            border = BorderStroke(1.dp, colors.outlineVariant),
-        ) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (modelPresent) {
-                    Text("Processamento no dispositivo", style = typography.labelMedium, color = colors.tertiary)
-                    if (!conversation) {
-                        Button(
-                            onClick = { if (recording) controller.finishCapture() else startVoice(conversing = false) },
-                            enabled = (!busy || recording) && !importing && !reviewingReminder,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("orion_voice_talk"),
-                            shape = MaterialTheme.shapes.small,
-                        ) { Text(when {
+        network.orion.feature.home.OrionPrototypeButton("Configurações",onCancel,network.orion.feature.home.OrionGlyph.BACK)
+        val posture = when {
+            denied || !modelPresent -> OrionPresencePosture.UNAVAILABLE
+            awaitingPermission != null || state == OrionVoiceSessionState.CONNECTING -> OrionPresencePosture.WAITING
+            recording -> OrionPresencePosture.LISTENING
+            state == OrionVoiceSessionState.TRANSCRIBING || state == OrionVoiceSessionState.WAITING_FOR_CORE -> OrionPresencePosture.WAITING
+            confirm || reminder != null -> OrionPresencePosture.REVIEW
+            state == OrionVoiceSessionState.SPEAKING || reply != null -> OrionPresencePosture.READING
+            state?.terminal == true && state != OrionVoiceSessionState.CANCELLED && state != OrionVoiceSessionState.SUCCEEDED -> OrionPresencePosture.UNAVAILABLE
+            else -> OrionPresencePosture.IDLE
+        }
+        OrionPresence(Modifier.fillMaxWidth().height(182.dp), posture = posture, volume = volume)
+        Text(if (recording) "Estou ouvindo." else if (posture == OrionPresencePosture.REVIEW) "Vamos revisar?" else "Em voz alta",
+            style = typography.headlineSmall, modifier = Modifier.semantics { heading() })
+        if (modelPresent) {
+            if (!conversation) {
+                Button(
+                    onClick = { if (recording) controller.finishCapture() else startVoice(conversing = false) },
+                    enabled = (!busy || recording) && !importing && !reviewingReminder,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 70.dp).testTag("orion_voice_talk"),
+                    shape = MaterialTheme.shapes.medium,
+                    contentPadding = PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    VoiceControlGlyph(recording = recording, tint = LocalContentColor.current)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(when {
                             recording -> "Concluir fala"
                             state == OrionVoiceSessionState.CONNECTING -> "Preparando"
                             busy -> "Processando"
                             else -> "Falar"
-                        }) }
-                        if (busy) TextButton(onClick = {
+                        }, style = typography.titleMedium)
+                        if (!busy) Text("Um pedido por vez", style = typography.bodyMedium)
+                    }
+                }
+            }
+            if (status != null) Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = colors.onSurface, style = typography.bodyLarge)
+            if (!conversation && busy) TextButton(onClick = {
+                controller.close()
+                state = OrionVoiceSessionState.CANCELLED
+            }) { Text("Cancelar") }
+            if (conversation && recording) Button(onClick = controller::finishCapture,
+                shape = MaterialTheme.shapes.small) { Text("Concluir fala") }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = {
+                        if (conversation) {
                             controller.close()
                             state = OrionVoiceSessionState.CANCELLED
-                        }) { Text("Cancelar") }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            if (conversation) {
-                                controller.close()
-                                state = OrionVoiceSessionState.CANCELLED
-                            } else startVoice(conversing = true)
-                        },
-                        enabled = conversation || !busy && !importing && !reviewingReminder,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("orion_voice_conversation"),
-                        shape = MaterialTheme.shapes.small,
-                    ) { Text(if (conversation) "Encerrar conversa" else "Iniciar conversa") }
-                    if (conversation && recording) {
-                        TextButton(onClick = controller::finishCapture) { Text("Concluir fala") }
-                    }
-                } else {
-                    Text("Modelo de voz", style = typography.titleMedium)
-                    Text(
-                        if (modelBundled) "Instale o reconhecimento de fala que acompanha este app."
-                        else "Selecione um modelo Whisper multilíngue compatível para ativar o reconhecimento offline.",
-                        style = typography.bodyMedium,
-                        color = colors.onSurfaceVariant,
-                    )
-                    Button(
-                        onClick = {
-                            if (modelBundled) installModel { OrionVoiceModel.installBundled(context.applicationContext) }
-                            else modelPicker.launch(arrayOf("*/*"))
-                        },
-                        enabled = !importing,
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("orion_voice_install"),
-                        shape = MaterialTheme.shapes.small,
-                    ) { Text(if (importing) "Verificando modelo" else if (modelBundled) "Instalar modelo local" else "Selecionar modelo local") }
-                }
-                val status = message ?: cortexNotice.takeIf { state == OrionVoiceSessionState.WAITING_FOR_CORE }
-                    ?: state?.let { voiceStatus(it, conversation) }
-                if (status != null) Text(
-                    status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
-                    color = colors.onSurfaceVariant, style = typography.bodyMedium,
-                )
+                        } else startVoice(conversing = true)
+                    },
+                    enabled = conversation || !busy && !importing && !reviewingReminder,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("orion_voice_conversation"),
+                    shape = MaterialTheme.shapes.small,
+                ) { Text(if (conversation) "Encerrar conversa" else "Iniciar conversa") }
+                Text("Na conversa, o microfone volta a ouvir depois de cada resposta enquanto você está nesta tela.",
+                    style = typography.bodyMedium, color = colors.onSurfaceVariant)
             }
+        } else {
+            Text("Reconhecimento de fala", style = typography.titleMedium)
+            Text(
+                if (modelBundled) "Instale o modelo que acompanha o aplicativo para transcrever no próprio aparelho."
+                else "Escolha um arquivo de modelo Whisper multilíngue para transcrever no próprio aparelho.",
+                style = typography.bodyMedium, color = colors.onSurfaceVariant,
+            )
+            Button(
+                onClick = {
+                    if (modelBundled) installModel { OrionVoiceModel.installBundled(context.applicationContext) }
+                    else modelPicker.launch(arrayOf("*/*"))
+                },
+                enabled = !importing,
+                modifier = Modifier.heightIn(min = 48.dp).testTag("orion_voice_install"),
+                shape = MaterialTheme.shapes.small,
+            ) { Text(if (importing) "Verificando modelo" else if (modelBundled) "Instalar modelo local" else "Selecionar modelo local") }
+            if (status != null) Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                color = colors.onSurface, style = typography.bodyMedium)
         }
         transcript?.let { text ->
+            HorizontalDivider(color = colors.outlineVariant)
             Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Transcrição", color = colors.onSurfaceVariant, style = typography.labelMedium)
-                Text(text, style = typography.bodyMedium)
+                Text("Sua fala", color = colors.onSurfaceVariant, style = typography.labelMedium)
+                Text(text, style = typography.bodyLarge)
+                OutlinedButton(onClick = { openWriting(text) }, enabled = !busy, shape = MaterialTheme.shapes.small) { Text(if (confirm || reminder != null) "Usar como rascunho" else "Ajustar por escrito") }
             }
         }
+        if (transcript == null && !busy) {
+            OutlinedButton(onClick = { openWriting(null) }, shape = MaterialTheme.shapes.small) { Text("Escrever") }
+        }
         reply?.let { text ->
-            OutlinedCard(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
-                Text(text, Modifier.padding(16.dp).semantics { liveRegion = LiveRegionMode.Polite })
+            Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("O.R.I.O.N.", color = colors.tertiary, style = typography.labelMedium)
+                Text(text, style = typography.bodyLarge)
             }
         }
         if (confirm) OutlinedButton(onClick = openTasks, shape = MaterialTheme.shapes.small) { Text("Revisar em Tarefas") }
@@ -244,24 +349,13 @@ internal fun OrionPushToTalkScreen(
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(reminder.title, style = typography.titleMedium)
                     Text(formatReminderTime(reminder.scheduledAt, reminder.zoneId), style = typography.bodyMedium)
-                    TextButton(enabled = !reviewingReminder, onClick = {
-                        reviewingReminder = true
-                        scope.launch {
-                            try {
-                                when (reminders.create(reminder)) {
-                                    CreateReminderResult.QUEUED -> openReminders()
-                                    CreateReminderResult.REJECTED -> message = "Revise o pedido e tente novamente."
-                                    CreateReminderResult.UNAVAILABLE -> message = "O lembrete está indisponível agora."
-                                }
-                            } catch (cancelled: CancellationException) {
-                                throw cancelled
-                            } catch (_: Exception) {
-                                message = "Abra Lembretes para verificar o estado do pedido."
-                            } finally { reviewingReminder = false }
-                        }
-                    }) { Text("Revisar em Lembretes") }
+                    TextButton(enabled = !reviewingReminder, onClick = ::reviewReminder) { Text("Revisar em Lembretes") }
                 }
             }
+        }
+        HorizontalDivider(color = colors.outlineVariant)
+        TextButton(onClick = openHistory, modifier = Modifier.heightIn(min = 48.dp)) {
+            Text("Histórico de transcrições")
         }
         if (modelPresent && !busy) {
             TextButton(onClick = { modelPicker.launch(arrayOf("*/*")) }, enabled = !importing) {
@@ -271,21 +365,51 @@ internal fun OrionPushToTalkScreen(
     }
 }
 
-private fun voiceStatus(state: OrionVoiceSessionState, conversation: Boolean) = when (state) {
-    OrionVoiceSessionState.CONNECTING -> "Aguarde o microfone ficar pronto para falar."
-    OrionVoiceSessionState.LISTENING -> if (conversation) "Ouvindo. Fale com o O.R.I.O.N."
-        else "Ouvindo. Diga, por exemplo, “bateria” ou “criar tarefa estudar”."
-    OrionVoiceSessionState.TRANSCRIBING -> "Transcrevendo no dispositivo."
-    OrionVoiceSessionState.WAITING_FOR_CORE -> "Buscando a resposta."
-    OrionVoiceSessionState.SPEAKING -> "Respondendo."
+@Composable
+private fun VoiceControlGlyph(recording: Boolean, tint: Color) {
+    Canvas(Modifier.size(30.dp)) {
+        val unit = size.minDimension / 24f
+        if (recording) {
+            drawRoundRect(tint, Offset(4f * unit, 4f * unit), Size(16f * unit, 16f * unit), CornerRadius(3f * unit))
+        } else {
+            val line = 1.6f * unit
+            drawRoundRect(tint, Offset(9f * unit, 2.5f * unit), Size(6f * unit, 12f * unit),
+                CornerRadius(3f * unit), style = Stroke(line))
+            drawArc(tint, 0f, 180f, false, Offset(5.5f * unit, 5f * unit), Size(13f * unit, 13f * unit),
+                style = Stroke(line, cap = StrokeCap.Round))
+            drawLine(tint, Offset(12f * unit, 18f * unit), Offset(12f * unit, 22f * unit), line, StrokeCap.Round)
+            drawLine(tint, Offset(9f * unit, 22f * unit), Offset(15f * unit, 22f * unit), line, StrokeCap.Round)
+        }
+    }
+}
+
+/** Consume the explicit request when Android returns the window, or abandon it if the screen stops. */
+internal suspend fun awaitVoiceFocus(lifecycle: Lifecycle, windowFocus: Flow<Boolean>): Boolean {
+    var started = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+    return lifecycle.currentStateFlow.combine(windowFocus) { state, focused ->
+        if (state.isAtLeast(Lifecycle.State.STARTED)) started = true
+        when {
+            state == Lifecycle.State.DESTROYED || started && !state.isAtLeast(Lifecycle.State.STARTED) -> false
+            state.isAtLeast(Lifecycle.State.RESUMED) && focused -> true
+            else -> null
+        }
+    }.first { it != null } == true
+}
+
+private fun voiceStatus(state: OrionVoiceSessionState) = when (state) {
+    OrionVoiceSessionState.CONNECTING -> "Abrindo o microfone…"
+    OrionVoiceSessionState.LISTENING -> "Pode falar. O microfone está ouvindo."
+    OrionVoiceSessionState.TRANSCRIBING -> "Transcrevendo sua fala no aparelho…"
+    OrionVoiceSessionState.WAITING_FOR_CORE -> "Preparando a resposta…"
+    OrionVoiceSessionState.SPEAKING -> "Lendo a resposta em voz alta."
     OrionVoiceSessionState.SUCCEEDED -> null
-    OrionVoiceSessionState.CANCELLED -> "Sessão cancelada."
-    OrionVoiceSessionState.NO_SPEECH -> "Nenhuma fala reconhecida. Tente novamente."
+    OrionVoiceSessionState.CANCELLED -> "Sessão de voz encerrada."
+    OrionVoiceSessionState.NO_SPEECH -> "Não consegui entender a fala. Toque em Falar para repetir."
     OrionVoiceSessionState.MODEL_UNAVAILABLE -> "Modelo de voz indisponível. Selecione um arquivo compatível."
-    OrionVoiceSessionState.RESOURCE_BUSY -> "O processamento local está ocupado. Tente falar novamente em instantes."
-    OrionVoiceSessionState.MICROPHONE_UNAVAILABLE -> "Microfone indisponível."
-    OrionVoiceSessionState.CORE_UNAVAILABLE -> "Core indisponível. Você pode continuar pelo texto."
-    OrionVoiceSessionState.FAILED -> "Sessão de voz interrompida."
+    OrionVoiceSessionState.RESOURCE_BUSY -> "O aparelho está processando outro pedido. Tente falar de novo em instantes."
+    OrionVoiceSessionState.MICROPHONE_UNAVAILABLE -> "O Android não liberou o áudio. Confira o acesso ao microfone no painel rápido, a permissão do app e se outra gravação está em andamento."
+    OrionVoiceSessionState.CORE_UNAVAILABLE -> "O O.R.I.O.N. ainda não conseguiu responder. Tente de novo em instantes."
+    OrionVoiceSessionState.FAILED -> "A fala foi interrompida. Toque em Falar para recomeçar."
 }
 
 /** Each interactive turn uses the existing foreground control-plane binding. */
@@ -293,10 +417,15 @@ internal class OrionPushToTalkController(
     context: Context,
     private val transcriptPreview: OrionVoiceTranscriptPreview,
     private val inForeground: () -> Boolean,
+    private val beforeTurn: (UUID, (Boolean) -> Unit) -> kotlinx.coroutines.Job? = { _, proceed -> proceed(true); null },
+    private val releaseTurn: (UUID) -> Unit = {},
+    private val microphoneStartTimeoutMs: Long = 15_000,
     private val report: (OrionVoiceSessionState, String?, Boolean) -> Unit,
 ) {
     private val app = context.applicationContext
     private val handler = Handler(Looper.getMainLooper())
+    private val mutableVolume = MutableStateFlow(0f)
+    val volume = mutableVolume.asStateFlow()
     private val mutableTranscript = MutableStateFlow<String?>(null)
     val transcript = mutableTranscript.asStateFlow()
     private val mutableReminder = MutableStateFlow<OrionSpokenReminder?>(null)
@@ -314,10 +443,22 @@ internal class OrionPushToTalkController(
     private fun beginTurn() {
         val session = Session(UUID.randomUUID())
         active = session
+        mutableVolume.value = 0f
         mutableTranscript.value = null
         mutableReminder.value = null
-        transcriptPreview.watch(session.sessionId, mutableTranscript, mutableReminder)
         report(OrionVoiceSessionState.CONNECTING, null, false)
+        session.approval = beforeTurn(session.sessionId) { allowed ->
+            if (active !== session) return@beforeTurn
+            if (allowed) startBoundTurn(session) else {
+                session.release()
+                mutableConversation.value = false
+                report(OrionVoiceSessionState.CANCELLED, null, false)
+            }
+        }
+    }
+
+    private fun startBoundTurn(session: Session) {
+        transcriptPreview.watch(session.sessionId, mutableTranscript, mutableReminder)
         session.bound = try {
             app.bindService(Intent(app, OrionVoiceControlService::class.java), session, Context.BIND_AUTO_CREATE)
         } catch (_: SecurityException) { false }
@@ -325,9 +466,15 @@ internal class OrionPushToTalkController(
         else handler.postDelayed({ if (active === session && session.remote == null) session.fail() }, 4_000)
     }
 
+    fun refreshForeground() {
+        if (!inForeground()) mutableVolume.value = 0f
+        active?.refreshObserver()
+    }
+
     fun finishCapture() {
         val session = active ?: return
         session.finish = true
+        mutableVolume.value = 0f
         try { session.remote?.finishCapture(MAJOR, session.id) } catch (_: RemoteException) { session.fail() }
     }
 
@@ -342,12 +489,44 @@ internal class OrionPushToTalkController(
         val id = sessionId.toString()
         var remote: IOrionPushToTalk? = null
         var bound = false
+        var approval: kotlinx.coroutines.Job? = null
         var finish = false
-        private val callback = object : IOrionPushToTalkCallback.Stub() {
+        private val intensityGate = network.orion.voice.ipc.OrionVoiceIntensityGate(id)
+        private var observer: network.orion.voice.ipc.IOrionVoiceIntensity? = null
+        private var supported = true
+        private var captureComplete = false
+        private val waitingForMicrophone = Runnable { if (active === this) fail() }
+        private fun newObserver() = object : network.orion.voice.ipc.IOrionVoiceIntensity.Stub() {
+            override fun onIntensity(extensionVersion: Int, sessionId: String, level: Int) {
+                if (android.os.Binder.getCallingUid() != android.os.Process.myUid()) return
+                handler.post {
+                    if (active === this@Session && observer === this && !finish && inForeground() && intensityGate.accepts(extensionVersion, sessionId, level)) {
+                        mutableVolume.value = level.toFloat() / network.orion.voice.ipc.OrionVoiceIntensity.MAX_LEVEL
+                    }
+                }
+            }
+        }
+        fun refreshObserver() {
+            val endpoint = remote ?: return
+            if (!supported || active !== this) return
+            val observe = !finish && !captureComplete && inForeground()
+            if (observe == (observer != null)) return
+            val next = if (observe) newObserver() else null
+            observer = next
+            supported = network.orion.voice.ipc.OrionVoiceIntensity.setObserver(endpoint, id, callback, next)
+            if (!supported) observer = null
+        }
+
+        private val callback: IOrionPushToTalkCallback = object : IOrionPushToTalkCallback.Stub() {
             override fun onState(sessionId: String, state: String, text: String?, requiresConfirmation: Boolean) {
                 handler.post {
                     if (this@Session !== active || sessionId != id || (text?.length ?: 0) > 4_096) return@post
                     val value = OrionVoiceSessionState.entries.firstOrNull { it.name == state } ?: return@post
+                    if (value != OrionVoiceSessionState.CONNECTING) handler.removeCallbacks(waitingForMicrophone)
+                    captureComplete = value != OrionVoiceSessionState.CONNECTING && value != OrionVoiceSessionState.LISTENING
+                    intensityGate.listening(value == OrionVoiceSessionState.LISTENING && !finish)
+                    if (value == OrionVoiceSessionState.LISTENING) refreshObserver()
+                    if (value != OrionVoiceSessionState.LISTENING) mutableVolume.value = 0f
                     if (!value.terminal) {
                         report(value, text, requiresConfirmation)
                         return@post
@@ -365,8 +544,10 @@ internal class OrionPushToTalkController(
             if (active !== this) return
             val endpoint = IOrionPushToTalk.Stub.asInterface(service)
             remote = endpoint
+            handler.postDelayed(waitingForMicrophone, microphoneStartTimeoutMs)
             try {
                 endpoint.begin(MAJOR, id, callback)
+                refreshObserver()
                 if (finish) endpoint.finishCapture(MAJOR, id)
             } catch (_: RemoteException) { fail() }
         }
@@ -381,7 +562,13 @@ internal class OrionPushToTalkController(
         }
         fun release() {
             if (active !== this) return
+            handler.removeCallbacks(waitingForMicrophone)
             active = null
+            approval?.cancel()
+            releaseTurn(sessionId)
+            observer = null
+            intensityGate.listening(false)
+            mutableVolume.value = 0f
             transcriptPreview.stop(sessionId)
             try { remote?.cancel(MAJOR, id) } catch (_: RemoteException) { }
             if (bound) app.unbindService(this)

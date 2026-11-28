@@ -5,6 +5,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.system.Os
 import android.system.OsConstants
+import android.util.Log
 import java.security.MessageDigest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,6 +16,7 @@ import network.orion.app.resources.OrionVoiceMemoryCollector
 import network.orion.core.resources.InferenceModelProfile
 import network.orion.core.resources.OrionInferenceResourcePlan
 import network.orion.core.resources.OrionResourceBlock
+import network.orion.core.resources.OrionResourceObservation
 import network.orion.core.resources.OrionRestartBlock
 import network.orion.core.time.OrionClock
 import network.orion.data.database.OrionDatabase
@@ -65,6 +67,16 @@ internal object OrionS21CortexPreview {
             OrionResourceBlock.MEMORY_EXIT, OrionResourceBlock.RESOURCE_EXIT -> "O Cortex está em pausa de proteção."
             else -> "O Cortex aguarda uma medição confiável dos recursos do aparelho."
         }
+    }
+    // Pinned development build only. All dimensions include the previously qualified voice margin.
+    fun reportMemory(loaded: Boolean, plan: OrionInferenceResourcePlan, sample: OrionResourceObservation, block: OrionResourceBlock?) {
+        fun availableMiB(budget: Long, usage: Long?) = usage?.let { (budget - it) / MIB }
+        val process = availableMiB(plan.processBudgetBytes, sample.processMemoryBytes)
+        val aggregate = availableMiB(plan.aggregateBudgetBytes, sample.aggregateAppMemoryBytes)
+        val system = sample.systemAvailableMemoryBytes?.let { (it - plan.systemReserveBytes) / MIB }
+        val stage = if (loaded) "GENERATE" else "LOAD"
+        Log.i("orion_cortex_budget", "stage=$stage result=${block?.name ?: "ALLOW"} pressure=${sample.memoryPressure} " +
+            "processFreeMiB=$process appFreeMiB=$aggregate systemFreeMiB=$system requiredMiB=${plan.model.estimatedMemoryBytes / MIB}")
     }
     private val timing = OrionCortexResourceTiming(2_000, 60_000)
     // Allows light role startup after the inventory fence. The kernel reservation

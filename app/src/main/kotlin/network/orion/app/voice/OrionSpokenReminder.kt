@@ -1,13 +1,26 @@
 package network.orion.app.voice
 
+import java.time.Instant
+import java.time.ZoneId
 import java.util.Locale
+import java.util.UUID
+import network.orion.core.commands.reminders.CreateReminder
 import network.orion.core.commands.reminders.OrionCreateReminderPreparer
 import network.orion.core.orchestrator.chat.OrionChatInputPolicy
+import network.orion.core.orchestrator.reminders.ReminderGateway
 
 /** Interprets a direct reminder request for review in the active voice UI. */
 @ConsistentCopyVisibility
-internal data class OrionSpokenReminder private constructor(val title: String, val afterMinutes: Long) {
+internal data class OrionSpokenReminder private constructor(
+    val title: String,
+    val afterMinutes: Long?,
+    private val commitment: OrionAmbientCommitment? = null,
+) {
     override fun toString() = "OrionSpokenReminder(<redacted>)"
+
+    fun prepare(gateway: ReminderGateway, id: UUID, trace: UUID): CreateReminder? =
+        commitment?.let { CreateReminder(id, title, it.startsAt, it.zone, id, trace) }
+            ?: afterMinutes?.let { gateway.prepareCreate(id, title, it, id, trace) }
 
     companion object {
         private val request = Regex(
@@ -32,5 +45,10 @@ internal data class OrionSpokenReminder private constructor(val title: String, v
             val minutes = if (unit.startsWith("hora", ignoreCase = true)) amount * 60L else amount
             return if (minutes in 1..525_600) OrionSpokenReminder(title, minutes) else null
         }
+
+        fun parseForReview(text: String, capturedAt: Instant, zone: ZoneId): OrionSpokenReminder? =
+            parse(text) ?: OrionAmbientCommitment.parseForReview(text, capturedAt, zone)?.let {
+                OrionSpokenReminder(it.kind.label, null, it)
+            }
     }
 }

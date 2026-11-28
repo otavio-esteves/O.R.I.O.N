@@ -17,13 +17,20 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import network.orion.core.common.appearance.OrionAppearance
 import network.orion.core.common.process.MainProcessStoragePolicy
 import network.orion.core.common.process.OrionProcessRole
 
 data class OrionPreferencesSnapshot(val formatVersion: Int, val fieldKeyProvisioningAttempted: Boolean = false,
-    val lastForceStopDetectedAtMillis: Long? = null)
+    val lastForceStopDetectedAtMillis: Long? = null, val appearance: OrionAppearance = OrionAppearance())
 
-/** One instance per main-process graph/file. No business preferences are written in F1. */
+private val displayModeKey = stringPreferencesKey("orion_display_mode")
+private val paletteKey = stringPreferencesKey("orion_palette")
+private val materialKey = stringPreferencesKey("orion_presence_material")
+
+private fun Preferences.appearance() = OrionAppearance.fromStored(this[displayModeKey], this[paletteKey], this[materialKey])
+
+/** One instance per main-process graph/file. */
 class OrionPreferencesStore private constructor(
     private val store: DataStore<Preferences>,
     private val scope: CoroutineScope,
@@ -33,8 +40,16 @@ class OrionPreferencesStore private constructor(
         val version = values[intPreferencesKey("orion_config_format_version")] ?: 1
         check(version == 1) { "Unsupported configuration format." }
         return OrionPreferencesSnapshot(version, values[booleanPreferencesKey("orion_field_key_provisioning_attempted")] ?: false,
-            values[longPreferencesKey("orion_last_force_stop_detected_at")])
+            values[longPreferencesKey("orion_last_force_stop_detected_at")], values.appearance())
     }
+
+    suspend fun updateAppearance(change: (OrionAppearance) -> OrionAppearance): OrionAppearance =
+        store.edit { values ->
+            val next = change(values.appearance())
+            values[displayModeKey] = next.mode.name
+            values[paletteKey] = next.palette.name
+            values[materialKey] = next.material.name
+        }.appearance()
 
     /** Durable intent: never clear this marker as a response to a missing key. */
     suspend fun markFieldKeyProvisioningAttempted() {

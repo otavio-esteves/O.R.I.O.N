@@ -1,5 +1,6 @@
 package network.orion.core.queries.memories
 
+import java.time.Instant
 import java.util.Collections
 import java.util.UUID
 import network.orion.core.model.OrionMemoryDetails
@@ -20,7 +21,8 @@ class MemorySummary(val memoryId: UUID, val content: String?, val state: MemoryS
     val contentState: MemoryContentState, val provenance: OrionMemoryProvenance,
     val lifecycle: OrionMemoryLifecycle = OrionMemoryLifecycle(),
     val details: OrionMemoryDetails? = null,
-    val detailsState: MemoryContentState? = null) {
+    val detailsState: MemoryContentState? = null,
+    val createdAt: Instant? = null) {
     init {
         require(version >= 0)
         require((content != null) == (contentState == MemoryContentState.READABLE))

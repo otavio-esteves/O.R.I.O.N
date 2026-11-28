@@ -2,7 +2,7 @@
 <resources>
     <style name="Theme.Orion" parent="android:style/Theme.Material.NoActionBar">
         <item name="android:fontFamily">sans</item>
-        <item name="android:windowBackground">#000000</item>
-        <item name="android:windowSplashScreenBackground">#000000</item>
+        <item name="android:windowBackground">@color/orion_background</item>
+        <item name="android:windowSplashScreenBackground">@color/orion_background</item>
     </style>
 </resources>

@@ -39,7 +39,7 @@ internal class OrionVoiceIngress(
     private val taskCount: () -> Int,
     private val prepareTask: (network.orion.core.commands.tasks.ValidatedCreateTask) -> Boolean,
     private val conversationScope: CoroutineScope? = null,
-    private val answerQuestion: suspend (String, UUID) -> String? = { _, _ -> null },
+    private val answerQuestion: suspend (String, UUID, UUID) -> String? = { _, _, _ -> null },
     private val transcriptPreview: OrionVoiceTranscriptPreview? = null,
     private val timeSource: TimeSource = TimeSource.Monotonic,
 ) {
@@ -100,7 +100,7 @@ internal class OrionVoiceIngress(
             if (readTurns.size >= MAX_READ_TURNS) return OrionVoiceAdmission.CORE_UNAVAILABLE
 
             val ready = readyForReads()
-            val work = ReadWork(request, route, spokenReminder(request.sessionId, request.text), allowInference = ready)
+            val work = ReadWork(request, route, spokenReminder(request.sessionId, request.text, request.capturedAt), allowInference = ready)
             readTurns[id] = ReadTurn(fingerprint(bytes), timeSource.markNow(), work)
             if (ready) OrionVoiceAdmission.ACCEPTED else OrionVoiceAdmission.QUEUED_DURING_RECOVERY
         } finally { bytes.fill(0) }
@@ -152,7 +152,7 @@ internal class OrionVoiceIngress(
             var answer: String? = null
             var state = OrionVoiceTerminalState.SUCCEEDED
             try {
-                answer = withTimeout(remaining) { answerQuestion(request.text, request.correlationId) }
+                answer = withTimeout(remaining) { answerQuestion(request.text, request.correlationId, request.sessionId) }
             } catch (_: TimeoutCancellationException) {
                 state = OrionVoiceTerminalState.TIMED_OUT
             } catch (cancelled: CancellationException) {
@@ -255,7 +255,7 @@ internal class OrionVoiceIngress(
             finally { bytes.fill(0) }
         val input = decoded.routing
         val id = input.inputId
-        val reminder = spokenReminder(decoded.sessionId, input.text)
+        val reminder = spokenReminder(decoded.sessionId, input.text, decoded.capturedAt)
         val route = router.route(input)
         val reply = if (route is OrionIntentRoute.TaskCreation && reminder == null) {
             val prepared = prepareTask(route.intent.arguments)
@@ -283,8 +283,9 @@ internal class OrionVoiceIngress(
         return success(id, text, false)
     }
 
-    private fun spokenReminder(sessionId: UUID, text: String): OrionSpokenReminder? =
-        if (transcriptPreview?.watchesReminders(sessionId) == true) OrionSpokenReminder.parse(text) else null
+    private fun spokenReminder(sessionId: UUID, text: String, capturedAt: Instant): OrionSpokenReminder? =
+        if (transcriptPreview?.watchesReminders(sessionId) == true)
+            OrionSpokenReminder.parseForReview(text, capturedAt, java.time.ZoneId.systemDefault()) else null
 
     private fun encode(request: VoiceUtteranceRequest): ByteArray = ByteArrayOutputStream().also { buffer ->
         DataOutputStream(buffer).use {
@@ -299,7 +300,7 @@ internal class OrionVoiceIngress(
 
     private fun fingerprint(bytes: ByteArray) = MessageDigest.getInstance("SHA-256").digest(bytes)
 
-    private data class DecodedVoiceInput(val sessionId: UUID, val routing: OrionRoutingInput)
+    private data class DecodedVoiceInput(val sessionId: UUID, val capturedAt: Instant, val routing: OrionRoutingInput)
 
     private fun decode(bytes: ByteArray, payload: LocalIngressPayload): DecodedVoiceInput =
         DataInputStream(ByteArrayInputStream(bytes)).use {
@@ -310,7 +311,7 @@ internal class OrionVoiceIngress(
             val correlation = UUID.fromString(it.readUTF())
             val text = it.readUTF()
             require(it.available() == 0 && captured <= Instant.ofEpochMilli(payload.receivedAt).plusSeconds(5))
-            DecodedVoiceInput(sessionId, OrionRoutingInput(text, payload.ingressId, correlation, OrionRoutingSource.VOICE_FINAL, true))
+            DecodedVoiceInput(sessionId, captured, OrionRoutingInput(text, payload.ingressId, correlation, OrionRoutingSource.VOICE_FINAL, true))
         }
 
     private fun remember(id: UUID, response: List<VoiceCoreResponse>) {

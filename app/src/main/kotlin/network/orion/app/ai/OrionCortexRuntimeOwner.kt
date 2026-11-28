@@ -28,6 +28,7 @@ import network.orion.core.resources.OrionMinimumResourceGovernor
 import network.orion.core.resources.OrionResourceBlock
 import network.orion.core.resources.OrionResourceObservation
 import network.orion.core.resources.OrionRestartBlock
+import network.orion.core.ipc.OrionHeavyWorkReservation
 import network.orion.core.time.OrionClock
 import network.orion.data.database.ModelRegistryEntity
 import network.orion.data.database.OrionDatabase
@@ -39,7 +40,7 @@ internal data class OrionCortexResourceTiming(val maximumObservationAgeMillis: L
 
 internal enum class OrionCortexUnavailable {
     CLOSED, NO_QUALIFIED_PROFILE, RESOURCE_CONFIGURATION_UNAVAILABLE, CORE_NOT_READY,
-    PROCESS_INVENTORY_UNAVAILABLE, MODEL_NOT_READY, MODEL_UNAVAILABLE, PROFILE_MISMATCH, REQUEST_RETIRED,
+    PROCESS_INVENTORY_UNAVAILABLE, MODEL_NOT_READY, MODEL_UNAVAILABLE, PROFILE_MISMATCH, REQUEST_RETIRED, NATIVE_WORK_BUSY,
 }
 
 /** Read-only early configuration state. No entry represents a resource or restart permit. */
@@ -99,6 +100,31 @@ internal class OrionCortexRuntimeOwner(
     private var unregisteredClean = false
     private val requestHistory = OrionInferenceRequestLedger()
     private val cycleScope = cycleObservations.isolatedCycle { Any() }
+    private fun checkResources(id: String, context: Int, workerThreads: Int, tokens: Int,
+        approval: network.orion.core.resources.OrionPowerChoice?): network.orion.core.resources.OrionResourceDecision =
+        synchronized(resourceMonitor) {
+            val cycleClient = client
+            val cycleCallback = cycleObservations.isolatedCycle {
+                cycleClient?.cycleCallbackScope(OrionCycleCallback.RESOURCE)?.takeIf { it.token.owner === cycleScope }
+            }
+            val snapshot = if (coreReady() && discoverInventory() != null) byId[id]?.let { trusted ->
+                observer?.observe(trusted, workerThreads, context, tokens)
+            } else null
+            observation = snapshot?.observation
+            val policy = checkNotNull(governor)
+            val decision = if (approval == null) policy.evaluate() else policy.evaluateInteractive(approval)
+            if (cachedAiRssLimitKiB != null) {
+                OrionS21CortexPreview.reportResource(decision.block)
+                val trusted = byId[id]
+                if (trusted != null && snapshot != null) OrionS21CortexPreview.reportMemory(
+                    cycleClient?.hasLoadedModel(id) == true, trusted, snapshot.observation, decision.block)
+            }
+            if (cycleCallback != null) cycleObservations.isolatedCycle(cycleCallback.token) {
+                it.governor(cycleCallback, cycleClient?.cycleEndpoint(cycleCallback), snapshot, decision)
+            }
+            resourceFacts.recordGovernorFact(snapshot, decision)
+        }
+
     fun newRequestId(): String { check(!closed); return requestHistory.newRequestId() }
     private val governor = timing?.takeIf { plans.isNotEmpty() }?.let {
         OrionMinimumResourceGovernor(clock, { observation }, plans, it.maximumObservationAgeMillis, it.memoryExitCooldownMillis)
@@ -286,9 +312,14 @@ internal class OrionCortexRuntimeOwner(
         onChunks: (List<OrionInferenceChunk>) -> Unit): OrionCortexRunResult =
         runOwned(modelId, request, contextTokens, threads, onChunks, null)
 
+    suspend fun runInteractive(modelId: String, request: OrionInferenceRequest, contextTokens: Int, threads: Int,
+        approval: network.orion.core.resources.OrionPowerChoice, askForPower: suspend () -> network.orion.core.resources.OrionPowerChoice?, onChunks: (List<OrionInferenceChunk>) -> Unit): OrionCortexRunResult =
+        runOwned(modelId, request, contextTokens, threads, onChunks, null, approval = approval, askForPower = askForPower)
+
     private suspend fun runOwned(modelId: String, request: OrionInferenceRequest, contextTokens: Int, threads: Int,
         onChunks: (List<OrionInferenceChunk>) -> Unit, cycle: OrionCortexCycleToken?,
-        runtimeCapture: OrionCortexRuntimeCaptureSession? = null): OrionCortexRunResult = withContext(Dispatchers.IO) {
+        runtimeCapture: OrionCortexRuntimeCaptureSession? = null, approval: network.orion.core.resources.OrionPowerChoice? = null,
+        askForPower: (suspend () -> network.orion.core.resources.OrionPowerChoice?)? = null): OrionCortexRunResult = withContext(Dispatchers.IO) {
         fun unavailable(reason: OrionCortexUnavailable): OrionCortexRunResult.Unavailable {
             cycleObservations.isolatedCycle(cycle) { it.noAttempt(cycle) }
             return OrionCortexRunResult.Unavailable(reason)
@@ -355,22 +386,7 @@ internal class OrionCortexRuntimeOwner(
                 if (!coreReady()) return@withContext unavailable(OrionCortexUnavailable.CORE_NOT_READY)
                 val ownedClient = synchronized(monitor) {
                     if (closed) null else client ?: OrionCortexClient(app, clock,
-                        resources = { id, context, workerThreads, tokens -> synchronized(resourceMonitor) {
-                            val cycleClient = client
-                            val cycleCallback = cycleObservations.isolatedCycle {
-                                cycleClient?.cycleCallbackScope(OrionCycleCallback.RESOURCE)?.takeIf { it.token.owner === cycleScope }
-                            }
-                            val snapshot = if (coreReady() && discoverInventory() != null) byId[id]?.let { trusted ->
-                                observer?.observe(trusted, workerThreads, context, tokens)
-                            } else null
-                            observation = snapshot?.observation
-                            val decision = checkNotNull(governor).evaluate()
-                            if (cachedAiRssLimitKiB != null) OrionS21CortexPreview.reportResource(decision.block)
-                            if (cycleCallback != null) cycleObservations.isolatedCycle(cycleCallback.token) {
-                                it.governor(cycleCallback, cycleClient?.cycleEndpoint(cycleCallback), snapshot, decision)
-                            }
-                            resourceFacts.recordGovernorFact(snapshot, decision)
-                        } },
+                        resources = { id, context, threads, tokens -> checkResources(id, context, threads, tokens, null) },
                         restart = {
                             val cycleClient = client
                             val cycleCallback = cycleObservations.isolatedCycle {
@@ -392,8 +408,29 @@ internal class OrionCortexRuntimeOwner(
                     selected.sha256, selected.sizeBytes, request.requestId, request.deadline, timing?.maximumObservationAgeMillis,
                     contextTokens, threads, request.maxTokens, originalInventory)
                 var admissionBlock: OrionCortexAdmissionBlock? = null
+                var choice = approval
+                // Ambient recognition can still be decoding or keeping its model warm when a typed
+                // turn arrives. Wait before dispatch so both resource samples are taken after handoff.
+                val waitForWorkspace: (suspend () -> Boolean)? = if (approval != null && voiceMemory != null) {
+                    suspend {
+                        awaitNativeWorkWindow({
+                            checkRequest()
+                            OrionHeavyWorkReservation.tryAcquire(app)?.use { true } ?: false
+                        })
+                    }
+                } else null
+                if (waitForWorkspace != null && !waitForWorkspace()) return@withContext unavailable(OrionCortexUnavailable.NATIVE_WORK_BUSY)
+                suspend fun checkThisTurn(id: String, ctx: Int, workers: Int, tokens: Int): network.orion.core.resources.OrionResourceDecision {
+                    val first = if (voiceMemory != null && !ownedClient.hasLoadedModel(id) && approval != null)
+                        awaitVoiceMemoryRelease({ checkRequest(); checkResources(id, ctx, workers, tokens, choice) }) { it.block }
+                    else checkResources(id, ctx, workers, tokens, choice)
+                    if (choice != network.orion.core.resources.OrionPowerChoice.NO_WARNING || askForPower == null ||
+                        first.block !in setOf(OrionResourceBlock.BATTERY, OrionResourceBlock.THERMAL, OrionResourceBlock.POWER_SAVER)) return first
+                    choice = askForPower() ?: return first
+                    return checkResources(id, ctx, workers, tokens, choice)
+                }
                 val status = ownedClient.runInference(checkNotNull(selected), it, request, contextTokens, threads,
-                    cycle, runtimeCapture, onChunks) { block -> admissionBlock = block }
+                    cycle, runtimeCapture, onChunks, ::checkThisTurn, waitForWorkspace) { block -> admissionBlock = block }
                 OrionCortexRunResult.Completed(status, admissionBlock.takeIf { status.terminal == OrionInferenceTerminal.FAILED })
             }
         } catch (stopped: PreparationStopped) {
@@ -454,6 +491,27 @@ internal class OrionCortexRuntimeOwner(
 }
 
 internal fun validModelHash(value: String) = value.matches(Regex("[a-f0-9]{64}")) && value.any { it != '0' }
+
+/** Covers the S21 ambient model's eight-second speech continuation window and a short decode. */
+internal suspend fun awaitNativeWorkWindow(available: () -> Boolean, wait: suspend () -> Unit = { delay(200) }): Boolean {
+    repeat(60) {
+        if (available()) return true
+        wait()
+    }
+    return available()
+}
+
+/** A just-unloaded voice model can still have reclaimable resident pages. Every sample is a full fresh decision. */
+internal suspend fun <T> awaitVoiceMemoryRelease(sample: () -> T, wait: suspend () -> Unit = { delay(500) },
+    reason: (T) -> OrionResourceBlock?): T {
+    var decision = sample()
+    repeat(6) {
+        if (reason(decision) != OrionResourceBlock.MEMORY_BUDGET) return decision
+        wait()
+        decision = sample()
+    }
+    return decision
+}
 
 internal fun profileMatchesReadyModel(plan: OrionInferenceResourcePlan, model: ModelRegistryEntity?,
     contextTokens: Int, threads: Int, tokens: Int): Boolean {

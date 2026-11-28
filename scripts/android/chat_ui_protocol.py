@@ -9,9 +9,10 @@ SELECTED = {
         'rejectedTaskDraftRemainsEditableAndCanBeCorrected',
     },
     'network.orion.app.chat.OrionChatInputScreenTest': {
+        'anExampleFillsAnEditableDraftAndWaitsForSend',
         'admittedSendClearsOnlyTheEditorAndAllowsADeliberateIdenticalRequest',
         'rejectedTaskTitleRemainsExactlyEditableWithoutHistoryOrProcessing',
-        'emptyInputHasItsOwnErrorAndNoProcessing',
+        'emptyInputDisablesSubmissionFromTheButtonAndKeyboard',
         'oversizedUtf8PastesPreserveThePreviousDraftAndExplainTheRejectedEdit',
         'invalidBoundedTextIsNotSilentlyRewrittenOnEditOrRejectedSend',
         'closedControllerKeepsTheDraftAndReportsSessionClosure',
@@ -131,6 +132,9 @@ F9_SELECTED = {
         'partialNeverEnqueuesAndRecoveryProcessesFinalOnlyOnce',
     },
     'network.orion.app.voice.OrionForegroundConversationTest': {
+        'permissionDialogFocusCanReturnAfterListeningWithoutASecondCapture',
+        'legacyEndpointWithoutTheAppendedTransactionCapturesExactlyOnce',
+        'optionalIntensityIsBoundToTheVisibleListeningTurn',
         'startsAnotherTurnAfterTheReplyAndStopsOnSilence',
         'neverRearmsAfterFocusLossOrAStoppedTurn',
         'singleTurnAndReminderReviewDoNotRearm',
@@ -141,6 +145,7 @@ F9_SELECTED = {
     },
     'network.orion.app.voice.OrionVoiceTopologyTest': {
         'voiceComponentsArePrivateAndRolesAreSeparated',
+        'ambientMicrophoneAndPauseReceiverArePrivateAndQualificationOnly',
     },
 }
 

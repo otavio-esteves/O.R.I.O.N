@@ -10,6 +10,10 @@ import network.orion.ai.api.OrionInferenceStatus
 import network.orion.ai.api.OrionInferenceTerminal
 import network.orion.app.ai.OrionCortexAdmissionBlock
 import network.orion.app.ai.OrionCortexRunResult
+import network.orion.app.ai.OrionCortexUnavailable
+import network.orion.app.ai.awaitNativeWorkWindow
+import network.orion.app.ai.awaitVoiceMemoryRelease
+import network.orion.app.ai.offerCortexLoad
 import network.orion.core.orchestrator.chat.*
 import network.orion.core.resources.*
 import network.orion.core.time.*
@@ -24,6 +28,49 @@ class OrionChatCortexAdapterTest {
     }
     private fun plan(id: String = QWEN_MODEL_ID) = OrionInferenceResourcePlan(InferenceModelProfile(id, 100),
         "test-only", 2, 4096, 128, 0, 1000, 2000, 100, 20, 2)
+    @Test fun aBusyLocalRecognizerCanFinishBeforeInteractiveCortexAdmission() = runBlocking {
+        var waits = 0
+        assertTrue(awaitNativeWorkWindow({ waits >= 3 }) { waits++ })
+        assertEquals(3, waits)
+        assertTrue(awaitNativeWorkWindow({ true }) { fail("an idle workspace must not delay the request") })
+        assertFalse(awaitNativeWorkWindow({ false }) { waits++ })
+        assertEquals(63, waits)
+        val result = OrionCortexRunResult.Unavailable(OrionCortexUnavailable.NATIVE_WORK_BUSY).chatGeneration()
+        assertEquals(OrionChatBlock.LOCAL_PROCESSING.message, result.failureMessage)
+    }
+    @Test fun aRacedReservationMustBeRevalidatedAndAnAcceptedLoadIsNeverRepeated() = runBlocking {
+        val calls = mutableListOf<String>()
+        var first = true
+        assertTrue(offerCortexLoad({
+            calls += "offer"
+            if (first) { first = false; "BUSY" } else "ACCEPTED"
+        }) { calls += "revalidate"; true })
+        assertEquals(listOf("offer", "revalidate", "offer"), calls)
+        assertTrue(offerCortexLoad({ "ACCEPTED" }) { error("an admitted load cannot be repeated") })
+        var offers = 0
+        assertFalse(offerCortexLoad({ offers++; "BUSY" }) { false })
+        assertEquals(1, offers)
+        assertFalse(offerCortexLoad({ offers++; "BUSY" }) { true })
+        assertEquals(3, offers)
+        var revalidations = 0
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { offerCortexLoad({ "FAILED" }) { revalidations++; true } }
+        }
+        assertEquals(0, revalidations)
+    }
+    @Test fun onlyTransientBudgetGetsTimeForVoicePagesToBeReleasedBeforeLoad() = runBlocking {
+        var waits = 0
+        val decisions = listOf(OrionResourceBlock.MEMORY_BUDGET, OrionResourceBlock.MEMORY_BUDGET, null).iterator()
+        assertNull(awaitVoiceMemoryRelease({ decisions.next() }, { waits++ }) { it })
+        assertEquals(2, waits)
+        for (reason in listOf(OrionResourceBlock.MEMORY_PRESSURE, OrionResourceBlock.MEMORY_EXIT, OrionResourceBlock.BACKGROUND)) {
+            assertEquals(reason, awaitVoiceMemoryRelease({ reason }, { fail("Only a budget can settle") }) { it })
+        }
+        waits = 0
+        assertEquals(OrionResourceBlock.MEMORY_BUDGET,
+            awaitVoiceMemoryRelease({ OrionResourceBlock.MEMORY_BUDGET }, { waits++ }) { it })
+        assertEquals(6, waits)
+    }
     @Test fun everyExplicitInferenceGetsAFreshIssuedIdAndBootBoundDeadline() = runBlocking {
         val requests = mutableListOf<OrionInferenceRequest>()
         val model = qwenChatModel(plan())!!

@@ -5,6 +5,9 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.util.Log
+import java.io.Closeable
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
@@ -15,6 +18,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -32,7 +38,6 @@ import network.orion.core.time.AndroidOrionClock
 import network.orion.voice.ipc.ORION_VOICE_REPLY_TIMEOUT_MILLIS
 import network.orion.voice.ipc.OrionBoundVoiceCoreClient
 import network.orion.voice.ipc.OrionVoiceAdmission
-import network.orion.voice.ipc.VoiceCoreClient
 import network.orion.voice.ipc.VoiceCoreConnectionState
 
 /** One explicit push-to-talk capture in :voice_session, shared by the app and the system overlay. */
@@ -41,6 +46,7 @@ internal class OrionVoiceCapture(
     private val scope: CoroutineScope,
     private val id: UUID,
     private val mayCapture: () -> Boolean,
+    private val visualMeter: (() -> OrionVisualVoiceMeter?)? = null,
     private val observe: (OrionVoiceSessionState, String?, Boolean) -> Unit,
 ) {
     private val operation = nextOperationId()
@@ -59,6 +65,17 @@ internal class OrionVoiceCapture(
         capture.start()
     }
 
+    /** A final answer for the visible energy prompt. No submit, history, transcript preview or Skill. */
+    suspend fun recognizePowerAnswer(): Int {
+        requireCaptureAuthority()
+        job = currentCoroutineContext()[Job]
+        return try {
+            val text = captureTranscript()?.text ?: return network.orion.voice.ipc.OrionPowerNotice.UNRECOGNIZED
+            requireCaptureAuthority()
+            network.orion.voice.ipc.OrionPowerNotice.classify(text)
+        } finally { job = null }
+    }
+
     fun finishCapture() {
         finishRequested.set(true)
     }
@@ -74,6 +91,7 @@ internal class OrionVoiceCapture(
     private fun report(state: OrionVoiceSessionState, text: String? = null, confirmation: Boolean = false) {
         if (terminal) return
         terminal = state.terminal
+        if (terminal) Log.i("orion_voice_capture", "TURN_${state.name}")
         observe(state, text, confirmation)
     }
 
@@ -87,63 +105,32 @@ internal class OrionVoiceCapture(
             report(OrionVoiceSessionState.FAILED)
             return
         }
-        var reservation: java.io.Closeable? = null
+        var ambientSuspension: Closeable? = null
+        var processingCue: Job? = null
+        val turn = CoroutineScope(currentCoroutineContext())
         try {
             requireCaptureAuthority()
-            withContext(Dispatchers.IO) { reservation = OrionVoiceMemoryEndpoint.acquireHeavy(context) }
-            if (reservation == null) return report(OrionVoiceSessionState.RESOURCE_BUSY)
+            ambientSuspension = OrionAmbientAudioPriority.beginInteractive()
             requireCaptureAuthority()
-            val pcm = try {
-                OrionVoiceRecorder(context).capture(finishRequested::get, ::requireCaptureAuthority) {
-                    scope.launch { if (job?.isActive == true) report(OrionVoiceSessionState.LISTENING) }
+            val transcript = captureTranscript {
+                processingCue = turn.launch {
+                    requireCaptureAuthority()
+                    try { playOrionBundledVoiceReply(context, ORION_PROCESSING_REPLY) }
+                    catch (cancelled: CancellationException) { throw cancelled }
+                    catch (_: RuntimeException) { /* Transcription continues if playback fails. */ }
                 }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (_: SecurityException) {
-                return report(OrionVoiceSessionState.MICROPHONE_UNAVAILABLE)
-            } catch (_: IllegalStateException) {
-                return report(OrionVoiceSessionState.MICROPHONE_UNAVAILABLE)
-            } ?: return report(OrionVoiceSessionState.NO_SPEECH)
-            val capturedAt = AndroidOrionClock(context.contentResolver).wallNow()
-            report(OrionVoiceSessionState.TRANSCRIBING)
-            val limit = Runnable {
-                if (decoding.get() && Application.getProcessName() == "${context.packageName}:voice_session") {
-                    Process.killProcess(Process.myPid())
-                }
-            }
-            val text = try {
-                requireCaptureAuthority()
-                val model = withContext(Dispatchers.IO) {
-                    OrionVoiceModel.upgradeBundled(context)
-                    OrionVoiceModel.verified(context)
-                } ?: return report(OrionVoiceSessionState.MODEL_UNAVAILABLE)
-                requireCaptureAuthority()
-                withContext(Dispatchers.IO) {
-                    decoding.set(true)
-                    watchdog.postDelayed(limit, 25_000)
-                    try {
-                        currentCoroutineContext().ensureActive()
-                        val raw = OrionWhisper.transcribe(operation, model.absolutePath, pcm)
-                        try { raw?.decodeToString(throwOnInvalidSequence = true)?.trim() }
-                        finally { raw?.fill(0) }
-                    } finally { decoding.set(false) }
-                }
-            } finally {
-                watchdog.removeCallbacks(limit)
-                pcm.fill(0)
-                reservation?.close()
-                reservation = null
-            }
-            if (text.isNullOrBlank()) return report(OrionVoiceSessionState.NO_SPEECH)
+            } ?: return
             requireCaptureAuthority()
             report(OrionVoiceSessionState.WAITING_FOR_CORE)
-            val request = VoiceUtteranceRequest(IpcSchemaVersion(1), requestId, id, text, true,
-                "pt-BR", capturedAt, OrionVoiceSource.PUSH_TO_TALK, 0, UUID.randomUUID())
+            val request = VoiceUtteranceRequest(IpcSchemaVersion(1), requestId, id, transcript.text, true,
+                "pt-BR", transcript.capturedAt, OrionVoiceSource.PUSH_TO_TALK, 0, UUID.randomUUID())
             // Includes the foreground preview's exit cooldown and the full Cortex request deadline.
             val reply = withTimeoutOrNull(ORION_VOICE_REPLY_TIMEOUT_MILLIS) { submitAndWait(core, request) }
                 ?: return report(OrionVoiceSessionState.CORE_UNAVAILABLE)
             requireCaptureAuthority()
             if (reply.text != null) {
+                processingCue?.join()
+                requireCaptureAuthority()
                 report(OrionVoiceSessionState.SPEAKING, reply.text, reply.confirmation)
                 try { speakOrionVoiceReply(context, reply.text, id.toString()) }
                 catch (cancelled: CancellationException) { throw cancelled }
@@ -151,6 +138,7 @@ internal class OrionVoiceCapture(
             }
             report(OrionVoiceSessionState.SUCCEEDED, reply.text, reply.confirmation)
         } catch (cancelled: CancellationException) {
+            processingCue?.cancel()
             report(OrionVoiceSessionState.CANCELLED)
             throw cancelled
         } catch (_: Exception) {
@@ -160,21 +148,157 @@ internal class OrionVoiceCapture(
         } finally {
             try {
                 withContext(NonCancellable) {
+                    processingCue?.join()
                     try {
                         if (core.state == VoiceCoreConnectionState.CONNECTED) core.cancel(requestId)
                     } finally { core.disconnect() }
                 }
             } finally {
-                reservation?.close()
+                ambientSuspension?.close()
                 captureLock.unlock()
             }
         }
     }
 
+    private class CapturedTranscript(val text: String, val capturedAt: Instant)
+
+    private suspend fun captureTranscript(onRecordedSpeech: () -> Unit = {}): CapturedTranscript? = coroutineScope {
+        var reservation: Closeable? = null
+        var recognizer: OrionLocalRecognition? = null
+        val preferParakeet = optionalRecognition { OrionParakeet.available(context) } == true
+        val prepare = async(Dispatchers.IO, start = CoroutineStart.LAZY) {
+            recognizer = optionalRecognition {
+                if (!preferParakeet || !OrionParakeet.hasHeadroom(context)) return@optionalRecognition null
+                val model = OrionParakeet.verified(context) ?: return@optionalRecognition null
+                reservation = acquireVoiceWork()
+                if (reservation == null || !OrionParakeet.hasHeadroom(context)) return@optionalRecognition null
+                currentCoroutineContext().ensureActive()
+                duringNativeWork { OrionParakeet.open(model) }
+            }
+        }
+        try {
+            val maxSamples = if (preferParakeet) OrionVoiceActivityDetection.maxInteractiveSamples
+                else OrionVoiceActivityDetection.maxSamples
+            if (!recorderLock.tryLock()) {
+                report(OrionVoiceSessionState.RESOURCE_BUSY)
+                return@coroutineScope null
+            }
+            val pcm = try {
+                OrionVoiceRecorder(context).capture(finishRequested::get, ::requireCaptureAuthority, maxSamples, visualMeter) {
+                    if (preferParakeet) prepare.start()
+                    scope.launch { if (job?.isActive == true) report(OrionVoiceSessionState.LISTENING) }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: SecurityException) {
+                report(OrionVoiceSessionState.MICROPHONE_UNAVAILABLE)
+                return@coroutineScope null
+            } catch (_: IllegalStateException) {
+                report(OrionVoiceSessionState.MICROPHONE_UNAVAILABLE)
+                return@coroutineScope null
+            } finally { recorderLock.unlock() }
+            if (pcm == null) {
+                Log.i("orion_voice_capture", "CAPTURE_NO_SPEECH")
+                report(OrionVoiceSessionState.NO_SPEECH)
+                return@coroutineScope null
+            }
+            val capturedAt = AndroidOrionClock(context.contentResolver).wallNow()
+            report(OrionVoiceSessionState.TRANSCRIBING)
+            try {
+                requireCaptureAuthority()
+                onRecordedSpeech()
+                if (preferParakeet) prepare.await()
+                requireCaptureAuthority()
+                var failure = OrionVoiceSessionState.NO_SPEECH
+                val text = withContext(Dispatchers.IO) {
+                    val preferred = recognizer
+                    if (preferred != null) {
+                        val text = optionalRecognition { duringNativeWork { preferred.transcribe(pcm) } }
+                        if (!text.isNullOrBlank()) {
+                            Log.i("orion_voice_capture", "STT_PARAKEET")
+                            return@withContext text
+                        }
+                        recognizer = null
+                        preferred.close()
+                    }
+                    if (reservation == null) reservation = acquireVoiceWork()
+                    if (reservation == null) {
+                        failure = OrionVoiceSessionState.RESOURCE_BUSY
+                        return@withContext null
+                    }
+                    OrionVoiceModel.upgradeBundled(context)
+                    val model = OrionVoiceModel.verified(context)
+                    if (model == null) {
+                        failure = OrionVoiceSessionState.MODEL_UNAVAILABLE
+                        return@withContext null
+                    }
+                    Log.i("orion_voice_capture", "STT_WHISPER")
+                    duringNativeWork { transcribeWhisper(model.absolutePath, pcm) }
+                }
+                if (!text.isNullOrBlank()) return@coroutineScope CapturedTranscript(text, capturedAt)
+                if (failure == OrionVoiceSessionState.NO_SPEECH) Log.i("orion_voice_capture", "STT_EMPTY")
+                report(failure)
+                null
+            } finally {
+                pcm.fill(0)
+            }
+        } finally {
+            withContext(NonCancellable + Dispatchers.IO) {
+                prepare.cancelAndJoin()
+                try { recognizer?.close() } finally { reservation?.close() }
+            }
+        }
+    }
+
+    private suspend fun acquireVoiceWork(): Closeable? {
+        OrionVoiceMemoryEndpoint.acquireHeavy(context)?.let { return it }
+        val timeout = if (OrionAmbientAudioPriority.decodeInProgress()) 10_000L else 500L
+        val deadline = TimeSource.Monotonic.markNow()
+        while (deadline.elapsedNow().inWholeMilliseconds < timeout) {
+            delay(100)
+            requireCaptureAuthority()
+            OrionVoiceMemoryEndpoint.acquireHeavy(context)?.let { return it }
+        }
+        return null
+    }
+
+    private inline fun <T> duringNativeWork(work: () -> T): T {
+        val limit = Runnable {
+            if (decoding.get() && Application.getProcessName() == "${context.packageName}:voice_session") {
+                Process.killProcess(Process.myPid())
+            }
+        }
+        decoding.set(true)
+        watchdog.postDelayed(limit, 25_000)
+        try {
+            requireCaptureAuthority()
+            return work()
+        } finally {
+            decoding.set(false)
+            watchdog.removeCallbacks(limit)
+        }
+    }
+
+    private suspend fun transcribeWhisper(path: String, pcm: ShortArray): String? {
+        val parts = mutableListOf<String>()
+        for (range in OrionVoiceActivityDetection.whisperWindows(pcm)) {
+            currentCoroutineContext().ensureActive()
+            requireCaptureAuthority()
+            val chunk = pcm.copyOfRange(range.first, range.last + 1)
+            val bytes = try { OrionWhisper.transcribe(operation, path, chunk) } finally { chunk.fill(0) }
+                ?: return null
+            val text = try { bytes.decodeToString(throwOnInvalidSequence = true).trim() } finally { bytes.fill(0) }
+            if (text.isEmpty()) return null
+            parts.add(text)
+        }
+        return parts.joinToString(" ").takeIf { it.toByteArray(Charsets.UTF_8).size <= 4096 }
+    }
+
     private data class Reply(val text: String?, val confirmation: Boolean)
 
-    private suspend fun submitAndWait(core: VoiceCoreClient, request: VoiceUtteranceRequest): Reply? {
+    private suspend fun submitAndWait(core: OrionBoundVoiceCoreClient, request: VoiceUtteranceRequest): Reply? {
         var submitted = false
+        var archiveAttempted = false
         var sequence = -1L
         var text: String? = null
         val admissionStarted = TimeSource.Monotonic.markNow()
@@ -188,6 +312,11 @@ internal class OrionVoiceCapture(
             }
             if (!submitted) {
                 requireCaptureAuthority()
+                if (!archiveAttempted) {
+                    archiveAttempted = true
+                    core.archiveTranscript(request)
+                    requireCaptureAuthority()
+                }
                 when (core.submitUtterance(request)) {
                     OrionVoiceAdmission.ACCEPTED, OrionVoiceAdmission.QUEUED_DURING_RECOVERY,
                     OrionVoiceAdmission.DUPLICATE_REQUEST -> submitted = true
@@ -214,6 +343,7 @@ internal class OrionVoiceCapture(
     companion object {
         private val operationIds = AtomicLong()
         private val captureLock = Mutex()
+        private val recorderLock = Mutex()
 
         fun nextOperationId(): Long = operationIds.incrementAndGet()
     }

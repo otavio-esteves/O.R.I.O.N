@@ -53,6 +53,15 @@ class OrionChatControllerTest {
     }
     private fun controller(scope: CoroutineScope, tasks: Tasks, cortex: Cortex) = OrionChatController(scope, tasks,
         DeviceInformationGateway { null }, cortex)
+    @Test fun eachLiveTurnCarriesItsOwnCreationInstantFromTheInjectedClock() = runBlocking {
+        val start = java.time.Instant.parse("2026-08-12T13:09:00Z")
+        var tick = 0L
+        val chat = OrionChatController(this, Tasks(), DeviceInformationGateway { null }, Cortex(),
+            wallNow = { start.plusSeconds(tick++) })
+        chat.send("minhas tarefas")
+        while (chat.state.value.busy) kotlinx.coroutines.yield()
+        assertEquals(listOf(start, start.plusSeconds(1)), chat.state.value.turns.map { it.createdAt })
+    }
     @Test fun fastPathsNeverEvenConsultCortexAndCreationStillNeedsExactHumanConfirmation() = runBlocking {
         val tasks = Tasks(); val cortex = Cortex(); val chat = controller(this, tasks, cortex)
         chat.send("minhas tarefas"); chat.send("bateria"); chat.send("criar tarefa: pão")

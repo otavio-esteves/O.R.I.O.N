@@ -194,7 +194,7 @@ internal class OrionReminderKernel(private val db: OrionDatabase, encryption: Or
                 val reminder = (OrionCreateReminderPreparer.prepare(CreateReminder(reminderId, args.getString("title"), java.time.Instant.ofEpochMilli(args.getLong("scheduledAtEpochMillis")), java.time.ZoneId.of(args.getString("zoneId")), key, trace))
                     as? CreateReminderPreparation.Ready)?.reminder ?: return@mapNotNull unreadable()
                 if (stored.request != OrionCreateReminderActionStore.normalized(id, reminder, stored.request.policyVersion)) return@mapNotNull unreadable()
-                OrionReminderPending(ReminderConfirmation(id, stored.version, ReminderOperation.CREATE, "${reminder.title} — ${formatReminderTime(reminder.scheduledAt, reminder.zoneId)}"),
+                OrionReminderPending(ReminderConfirmation(id, stored.version, ReminderOperation.CREATE, "${reminder.title} — ${formatReminderTime(reminder.scheduledAt, reminder.zoneId)}", targetId = reminderId),
                     create = OrionReminderActionPreview(reminder, id, stored.version, fp, stored.request.policyVersion, stored.status))
             } else {
                 val op = if (row.skill == "reminder.snooze") ReminderStatusOperation.SNOOZE else ReminderStatusOperation.CANCEL
@@ -205,7 +205,7 @@ internal class OrionReminderKernel(private val db: OrionDatabase, encryption: Or
                 val current = query.find(reminderId)
                 val title = current?.title?.takeIf { current.state == ReminderState.PENDING && current.version == change.expectedVersion }?.let {
                     if (op == ReminderStatusOperation.SNOOZE) "$it — ${formatReminderTime(checkNotNull(change.scheduledAt), checkNotNull(change.zoneId))}" else it }
-                OrionReminderPending(ReminderConfirmation(id, stored.version, ReminderOperation.valueOf(op.name), title),
+                OrionReminderPending(ReminderConfirmation(id, stored.version, ReminderOperation.valueOf(op.name), title, targetId = reminderId),
                     change = OrionReminderStatusActionPreview(change, id, stored.version, fp, stored.request.policyVersion, stored.status))
             }
         } catch (_: org.json.JSONException) { unreadable() } catch (_: IllegalArgumentException) { unreadable() } catch (_: java.time.DateTimeException) { unreadable() }

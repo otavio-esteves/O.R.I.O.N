@@ -244,7 +244,7 @@ class OrionCortexClientTest {
             onAdmissionBlocked: (OrionCortexAdmissionBlock) -> Unit = {},
             onChunks: (List<OrionInferenceChunk>) -> Unit = {}) =
             ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
-                client.runInference(model, descriptor, request, contextTokens, threads, null, null, onChunks, onAdmissionBlocked)
+                client.runInference(model, descriptor, request, contextTokens, threads, null, null, onChunks, onAdmissionBlocked = onAdmissionBlocked)
             }
         override fun close() {
             clock.releaseDiagnostic.countDown()

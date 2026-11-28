@@ -52,6 +52,7 @@ internal class OrionReminderUiGateway(private val channel: OrionReminderAdmissio
         }
     }
 
+    override suspend fun find(id: UUID): ReminderSummary? = withContext(Dispatchers.IO) { kernel()?.query?.find(id) }
     override suspend fun list(request: GetReminders): ReminderPage? = withContext(Dispatchers.IO) { kernel()?.query?.get(request) }
     override suspend fun pending(): List<ReminderConfirmation> {
         val selected = withContext(Dispatchers.IO) { kernel()?.pending() ?: emptyList() }

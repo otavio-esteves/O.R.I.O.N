@@ -17,6 +17,7 @@ enum class OrionChatBlock(val message: String) {
     POWER_SAVER("A economia de energia do Android pausou o Cortex."),
     THERMAL("O aparelho está quente demais para gerar uma resposta agora."),
     MEMORY("O Cortex precisa de mais memória disponível para responder."),
+    LOCAL_PROCESSING("Outro processamento local ainda está em andamento. Tente novamente em instantes."),
     BACKGROUND("Mantenha o O.R.I.O.N. em primeiro plano durante a resposta."),
     COOLDOWN("O Cortex está em pausa de proteção. Aguarde um pouco e tente novamente."),
     FALLBACK_EXHAUSTED("O Cortex suspendeu o modelo local após pressão de memória."),
