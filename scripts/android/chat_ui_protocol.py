@@ -125,6 +125,7 @@ F9_SELECTED = {
     'network.orion.app.voice.OrionCoreGatewayServiceTest': {
         'privateMainGatewayNegotiatesAndReportsReadiness',
         'callbackStreamsOneTerminalResponseForAnAcceptedRequest',
+        'aDuplicateDeliveryRestoresThePreviewOfTheSameForegroundTurn',
     },
     'network.orion.app.voice.OrionVoiceIngressTest': {
         'liveCognitiveRequestStaysInMemoryAndCancellationPreventsAReply',
@@ -132,6 +133,8 @@ F9_SELECTED = {
         'partialNeverEnqueuesAndRecoveryProcessesFinalOnlyOnce',
     },
     'network.orion.app.voice.OrionForegroundConversationTest': {
+        'aBoundServiceThatNeverOpensTheMicrophoneReleasesTheTurnForRetry',
+        'explicitCaptureWaitsForDelayedWindowFocusButCannotStartAfterTheScreenStops',
         'permissionDialogFocusCanReturnAfterListeningWithoutASecondCapture',
         'legacyEndpointWithoutTheAppendedTransactionCapturesExactlyOnce',
         'optionalIntensityIsBoundToTheVisibleListeningTurn',
