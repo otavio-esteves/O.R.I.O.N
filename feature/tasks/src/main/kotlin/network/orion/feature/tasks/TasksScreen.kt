@@ -96,7 +96,7 @@ fun TasksScreen(gateway: TaskGateway, recoveryVersion: Instant? = null,
     LazyColumn(contentPadding = PaddingValues(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize().testTag("orion_tasks").semantics {
         stateDescription = if (busy) "Carregando tarefas" else "Tarefas atualizadas"
     }) {
-        item { Text("Tarefas", style = MaterialTheme.typography.headlineSmall) }
+        item { OrionPageHeading("Tarefas") }
         item {
             OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -131,7 +131,7 @@ fun TasksScreen(gateway: TaskGateway, recoveryVersion: Instant? = null,
                     Text("$verb esta tarefa?", style = MaterialTheme.typography.titleMedium)
                     Text(action.title ?: "Conteúdo indisponível ou pedido desatualizado. Descarte este pedido e tente novamente.")
                     Column {
-                        Button(enabled = !busy && action.title != null, onClick = { confirm(action) }) {
+                        Button(shape = MaterialTheme.shapes.small, enabled = !busy && action.title != null, onClick = { confirm(action) }) {
                             Text(when (action.operation) { TaskOperation.CREATE -> "Confirmar criação"; TaskOperation.COMPLETE -> "Confirmar conclusão"; TaskOperation.CANCEL -> "Confirmar cancelamento" })
                         }
                         TextButton(enabled = !busy, onClick = { dismiss(action) }) { Text("Descartar pedido") }

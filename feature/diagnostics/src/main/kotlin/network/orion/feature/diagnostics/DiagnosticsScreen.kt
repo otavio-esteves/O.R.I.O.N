@@ -9,94 +9,104 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import network.orion.core.health.*
 import network.orion.core.ipc.OrionIpcProtocol
+import network.orion.feature.home.OrionInfoRow
+import network.orion.feature.home.OrionPageHeading
+import network.orion.feature.home.formatOrionEventTime
+import network.orion.feature.home.OrionPanel
+import network.orion.feature.home.OrionSectionLabel
 
 @Composable
 fun DiagnosticsScreen(report: OrionHealthReport, databaseSchemaVersion: Int?, taskQueues: TaskQueueDiagnostics? = null, scheduling: OrionSchedulingDiagnostics? = null,
     platform: OrionPlatformDiagnostics? = null, resourceProfile: String? = null,
     assistantRole: OrionAssistantRoleState? = null, personalizationEnabled: Boolean? = null,
     ambientStatus: String? = null, transcriptHistoryIssue: String? = null, onRetry: () -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Saúde do sistema", style = MaterialTheme.typography.headlineSmall)
-        OutlinedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Inicialização", style = MaterialTheme.typography.titleMedium)
-                Text("Core: ${report.core.readiness}")
-                Text("Health: ${report.core.status}")
-                Text("Schema Room: ${databaseSchemaVersion ?: "indisponível"}")
-                val protocol = OrionIpcProtocol.CURRENT
-                Text("Contrato IPC: ${protocol.protocolMajor}.${protocol.protocolMinor}")
-                Text("Última inicialização local: ${report.lastRecovery ?: "não concluída"}")
-            }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        OrionPageHeading("Saúde do sistema")
+        OrionPanel {
+            OrionSectionLabel("Inicialização")
+            OrionInfoRow("Core", report.core.readiness.name)
+            OrionInfoRow("Health", report.core.status.name)
+            OrionInfoRow("Schema Room", databaseSchemaVersion?.toString() ?: "indisponível")
+            val protocol = OrionIpcProtocol.CURRENT
+            OrionInfoRow("Contrato IPC", "${protocol.protocolMajor}.${protocol.protocolMinor}")
+            OrionInfoRow("Última inicialização local", report.lastRecovery?.let { formatOrionEventTime(it) } ?: "não concluída")
         }
-        OutlinedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Dispositivo e assistente", style = MaterialTheme.typography.titleMedium)
-                Text("Compatibilidade nativa: ${platform?.nativeQualification ?: OrionNativeQualification.UNAVAILABLE}")
-                Text("Perfil de recursos: ${resourceProfile ?: "indisponível"}")
-                if (assistantRole != null) Text("Assistente do sistema: ${assistantRole.name}")
-                ambientStatus?.let { Text("Escuta ambiental: $it") }
-                transcriptHistoryIssue?.let { Text(it) }
-                Text("Palavra de ativação desativada (DISABLED). Qualificação física adiada.")
-                Text("Personalização adaptativa: " + when (personalizationEnabled) {
-                    true -> "ativada"
-                    false -> "desativada"
-                    null -> "indisponível"
-                })
-            }
-        }
-        OutlinedCard(Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Memória do processo", style = MaterialTheme.typography.titleMedium)
-                Text("Classificação do Memory Limiter: " + when (platform?.memoryLimiterClassification) {
-                    OrionMemoryLimiterClassification.DEDICATED_REASON_AVAILABLE -> "motivo dedicado disponível"
-                    OrionMemoryLimiterClassification.DESCRIPTION_FALLBACK_ONLY -> "identificação alternativa por descrição"
-                    null -> "indisponível"
-                })
-                Text("Evidência recente de Memory Limiter: " + when (platform?.memoryLimiterEvidence) {
-                    OrionMemoryLimiterEvidence.OBSERVED -> "observada"
-                    OrionMemoryLimiterEvidence.NOT_OBSERVED -> "não observada"
-                    else -> "indisponível"
-                })
-            }
-        }
-        taskQueues?.let { q ->
-            Text("Filas e execução", style = MaterialTheme.typography.titleMedium)
-            Text("Ingressos na fila: ${q.queuedIngress}")
-            q.ingressCapacity?.let { capacity ->
-                Text("Ingressos da fila geral: ${capacity.stored} de ${capacity.limit}")
-                if (capacity.saturated) Text("Capacidade da fila geral atingida. Novos pedidos dessa fila estão bloqueados.")
-            }
-            Text("Aguardando confirmação: ${q.pendingConfirmation}")
-            Text("Ações em execução: ${q.runningActions}")
-            Text("Ações incertas: ${q.unknownActions}")
-            Text("Ações para revisão manual: ${q.manualReviewActions}")
-            Text("Eventos não publicados: ${q.pendingEvents}")
-            Text("Recuperação e agendamento completos: qualificação F4 pendente")
-        }
-        scheduling?.let { q ->
-            Text("Agendamento", style = MaterialTheme.typography.titleMedium)
-            if (q.speechFallbacksLastDay > 0) Text("Avisos falados entregues por notificação nas últimas 24 h: ${q.speechFallbacksLastDay}")
-            Text("Lembretes pendentes: ${q.pendingReminders}")
-            Text("Entrega aproximada: ${q.approximateReminders}")
-            Text("Eventos para revisão: ${q.deadLetterEvents}")
-            Text("Alarme exato: ${q.exactAlarmCapability}")
-            Text("Manutenção registrada: ${q.heartbeatRegistered}")
-            Text("Restrição em segundo plano: ${q.backgroundRestricted}")
-            Text("Sinal de Force Stop: ${q.forceStopSignal}")
-            Text("Último Force Stop detectado: ${q.lastForceStopDetectedAt ?: "sem evidência"}")
-            Text("Última saída: ${q.lastExitKind ?: "indisponível"} (${q.lastExitReason ?: "?"})")
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OrionSectionLabel("Dispositivo e assistente")
+            OrionInfoRow("Compatibilidade nativa", (platform?.nativeQualification ?: OrionNativeQualification.UNAVAILABLE).name)
+            OrionInfoRow("Perfil de recursos", resourceProfile ?: "indisponível")
+            assistantRole?.let { OrionInfoRow("Assistente do sistema", it.name) }
+            ambientStatus?.let { OrionInfoRow("Escuta ambiental", it) }
+            transcriptHistoryIssue?.let { Text(it) }
+            Text("Palavra de ativação desativada (DISABLED). Qualificação física adiada.", style = MaterialTheme.typography.bodyMedium)
+            OrionInfoRow("Personalização adaptativa", when (personalizationEnabled) {
+                true -> "ativada"
+                false -> "desativada"
+                null -> "indisponível"
+            })
         }
         HorizontalDivider()
-        Text("Subsistemas", style = MaterialTheme.typography.titleMedium)
-        for ((subsystem, status) in report.subsystems) {
-            Text("${subsystem.name}: $status", style = MaterialTheme.typography.bodyMedium)
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OrionSectionLabel("Memória do processo")
+            OrionInfoRow("Classificação do Memory Limiter", when (platform?.memoryLimiterClassification) {
+                OrionMemoryLimiterClassification.DEDICATED_REASON_AVAILABLE -> "motivo dedicado disponível"
+                OrionMemoryLimiterClassification.DESCRIPTION_FALLBACK_ONLY -> "identificação alternativa por descrição"
+                null -> "indisponível"
+            })
+            OrionInfoRow("Evidência recente de Memory Limiter", when (platform?.memoryLimiterEvidence) {
+                OrionMemoryLimiterEvidence.OBSERVED -> "observada"
+                OrionMemoryLimiterEvidence.NOT_OBSERVED -> "não observada"
+                else -> "indisponível"
+            })
+        }
+        taskQueues?.let { q ->
+            HorizontalDivider()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OrionSectionLabel("Filas e execução")
+                OrionInfoRow("Ingressos na fila", q.queuedIngress.toString())
+                q.ingressCapacity?.let { capacity ->
+                    OrionInfoRow("Ingressos da fila geral", "${capacity.stored} de ${capacity.limit}")
+                    if (capacity.saturated) Text("Capacidade da fila geral atingida. Novos pedidos dessa fila estão bloqueados.")
+                }
+                OrionInfoRow("Aguardando confirmação", q.pendingConfirmation.toString())
+                OrionInfoRow("Ações em execução", q.runningActions.toString())
+                OrionInfoRow("Ações incertas", q.unknownActions.toString())
+                OrionInfoRow("Ações para revisão manual", q.manualReviewActions.toString())
+                OrionInfoRow("Eventos não publicados", q.pendingEvents.toString())
+                Text("Recuperação e agendamento completos: qualificação F4 pendente", style = MaterialTheme.typography.bodyMedium)
+            }
+        }
+        scheduling?.let { q ->
+            HorizontalDivider()
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OrionSectionLabel("Agendamento")
+                if (q.speechFallbacksLastDay > 0) {
+                    OrionInfoRow("Avisos falados entregues por notificação nas últimas 24 h", q.speechFallbacksLastDay.toString())
+                }
+                OrionInfoRow("Lembretes pendentes", q.pendingReminders.toString())
+                OrionInfoRow("Entrega aproximada", q.approximateReminders.toString())
+                OrionInfoRow("Eventos para revisão", q.deadLetterEvents.toString())
+                OrionInfoRow("Alarme exato", q.exactAlarmCapability)
+                OrionInfoRow("Manutenção registrada", q.heartbeatRegistered.toString())
+                OrionInfoRow("Restrição em segundo plano", q.backgroundRestricted.toString())
+                OrionInfoRow("Sinal de Force Stop", q.forceStopSignal)
+                OrionInfoRow("Último Force Stop detectado", q.lastForceStopDetectedAt?.let { formatOrionEventTime(it) } ?: "sem evidência")
+                OrionInfoRow("Última saída", "${q.lastExitKind ?: "indisponível"} (${q.lastExitReason ?: "?"})")
+            }
+        }
+        HorizontalDivider()
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            OrionSectionLabel("Subsistemas")
+            for ((subsystem, status) in report.subsystems) {
+                OrionInfoRow(subsystem.name, status.name)
+            }
         }
         if (report.core.readiness == CoreReadiness.BLOCKED ||
             report.subsystems[OrionSubsystem.FIELD_KEYS] == OrionHealthStatus.FAILED ||
             report.subsystems[OrionSubsystem.ACTION_OUTBOX] == OrionHealthStatus.FAILED ||
             report.subsystems[OrionSubsystem.EVENT_OUTBOX] == OrionHealthStatus.FAILED) {
-            Button(onClick = onRetry) { Text("Tentar novamente") }
+            Button(onClick = onRetry, shape = MaterialTheme.shapes.small) { Text("Tentar novamente") }
         }
     }
 }

@@ -2,14 +2,18 @@ package network.orion.app.voice
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -28,7 +32,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import java.time.ZoneId
 import java.time.Duration
@@ -45,6 +52,9 @@ import network.orion.core.commands.reminders.CreateReminderResult
 import network.orion.core.ipc.OrionVoiceSource
 import network.orion.core.orchestrator.reminders.ReminderGateway
 import network.orion.core.time.AndroidOrionClock
+import network.orion.feature.home.OrionPageHeading
+import network.orion.feature.home.OrionPanel
+import network.orion.feature.home.OrionSectionLabel
 import network.orion.voice.ipc.OrionTranscriptArchiveResult
 
 @Composable
@@ -54,7 +64,9 @@ internal fun OrionTranscriptHistoryScreen(
     openReminders: () -> Unit = {},
 ) {
     if (history == null) {
-        Text("Histórico indisponível. Consulte o diagnóstico.", Modifier.padding(vertical = 16.dp))
+        Column(Modifier.padding(vertical = 24.dp)) {
+            OrionPageHeading("Histórico de transcrições", "Histórico indisponível. Consulte o diagnóstico.")
+        }
         return
     }
     val updates by history.updates.collectAsState()
@@ -98,34 +110,40 @@ internal fun OrionTranscriptHistoryScreen(
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(vertical = 16.dp),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item {
-            Text("Histórico de transcrições", style = MaterialTheme.typography.headlineSmall)
-        }
-        item {
-            Text("Guarda no aparelho os textos das sessões de voz e da escuta ambiental, que pode incluir vozes ao redor. Ao desligar, os registros anteriores continuam disponíveis para consulta e exclusão.")
-        }
+        item { OrionPageHeading("Histórico de transcrições") }
         item {
             val since = page?.enabledSince
             val enabled = since != null
-            Row(
-                modifier = Modifier.fillMaxWidth().toggleable(
-                    value = enabled, enabled = page != null && !busy, role = Role.Switch,
-                    onValueChange = { allow -> change { history.setEnabled(allow) } },
-                ),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text("Guardar transcrições", Modifier.weight(1f))
-                Switch(checked = enabled, onCheckedChange = null, enabled = page != null && !busy)
+            OrionPanel {
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                        value = enabled, enabled = page != null && !busy, role = Role.Switch,
+                        onValueChange = { allow -> change { history.setEnabled(allow) } },
+                    ),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text("Guardar transcrições", Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    Switch(checked = enabled, onCheckedChange = null, enabled = page != null && !busy)
+                }
+                Text("Guarda no aparelho os textos das sessões de voz e da escuta ambiental, que pode incluir vozes ao redor. Ao desligar, os registros anteriores continuam disponíveis para consulta e exclusão.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (since != null) Text("Guardando desde ${formatter.format(since)}.", style = MaterialTheme.typography.bodySmall)
             }
-            if (since != null) Text("Guardando desde ${formatter.format(since)}.")
         }
         issue?.historyIssueLabel()?.let { label -> item { Text(label) } }
-        if (error) item { Text("Não foi possível aplicar a alteração ao histórico.") }
-        if (reminderError) item { Text("Não foi possível preparar o lembrete para revisão.") }
+        if (error) item {
+            Text("Não foi possível aplicar a alteração ao histórico.", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
+        if (reminderError) item {
+            Text("Não foi possível preparar o lembrete para revisão.", Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+        }
         val visible = page
         when {
             visible == null -> item {
@@ -134,20 +152,29 @@ internal fun OrionTranscriptHistoryScreen(
             visible.entries.isEmpty() -> item { Text("Nenhuma transcrição guardada.") }
             else -> {
                 item {
-                    OutlinedButton(onClick = { deletion = TranscriptDeletion.All }, enabled = !busy) {
-                        Text("Apagar todo o histórico")
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OrionSectionLabel("Transcrições guardadas")
+                        TextButton(onClick = { deletion = TranscriptDeletion.All }, enabled = !busy,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
+                            Text("Apagar todo o histórico")
+                        }
                     }
                 }
                 items(visible.entries, key = { it.id }) { entry ->
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        HorizontalDivider()
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                         val source = when (entry.source) {
                             OrionVoiceSource.AMBIENT_QUALIFICATION -> "Escuta ambiental"
                             OrionVoiceSource.PUSH_TO_TALK -> "Sessão de voz"
                             null -> "Origem indisponível"
                         }
-                        Text("${formatter.format(entry.capturedAt)} · $source", style = MaterialTheme.typography.labelLarge)
-                        Text(entry.text ?: "Texto indisponível.")
+                        Text("${formatter.format(entry.capturedAt)} · $source", Modifier.padding(top = 6.dp),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(entry.text ?: "Texto indisponível.", style = MaterialTheme.typography.bodyLarge)
                         if (reminders != null && entry.source != null) {
                             val draft = remember(entry, formatter) {
                                 entry.text?.let { OrionAmbientCommitment.parseForReview(it, entry.capturedAt, formatter.zone) }
@@ -180,20 +207,23 @@ internal fun OrionTranscriptHistoryScreen(
                                 }
                             }
                         }
-                        TextButton(onClick = { deletion = TranscriptDeletion.One(entry.id) }, enabled = !busy) {
+                        TextButton(onClick = { deletion = TranscriptDeletion.One(entry.id) }, enabled = !busy,
+                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) {
                             Text("Apagar transcrição")
                         }
                     }
                 }
                 item {
-                    if (cursors.size > 1) {
-                        OutlinedButton(onClick = { cursors = cursors.dropLast(1) }, enabled = !busy) {
-                            Text("Mais recentes")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (cursors.size > 1) {
+                            OutlinedButton(onClick = { cursors = cursors.dropLast(1) }, enabled = !busy, shape = MaterialTheme.shapes.small) {
+                                Text("Mais recentes")
+                            }
                         }
-                    }
-                    visible.nextCursor?.let { next ->
-                        OutlinedButton(onClick = { cursors = cursors + next }, enabled = !busy) {
-                            Text("Mais antigas")
+                        visible.nextCursor?.let { next ->
+                            OutlinedButton(onClick = { cursors = cursors + next }, enabled = !busy, shape = MaterialTheme.shapes.small) {
+                                Text("Mais antigas")
+                            }
                         }
                     }
                 }
@@ -216,7 +246,7 @@ internal fun OrionTranscriptHistoryScreen(
                             is TranscriptDeletion.One -> history.delete(UUID.fromString(target.id))
                         }
                     }
-                }) { Text("Apagar") }
+                }, colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)) { Text("Apagar") }
             },
             dismissButton = { TextButton(onClick = { deletion = null }) { Text("Cancelar") } },
         )

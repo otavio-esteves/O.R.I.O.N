@@ -95,9 +95,9 @@ fun OrionConfirmationBranch(
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (positive in listOf(false, true)) {
                     val ink = if (positive) (if (dark) Color(0xFFA4E5BD) else Color(0xFF275C42))
-                        else (if (dark) Color(0xFFFFB4AA) else Color(0xFF913D32))
+                        else colors.onErrorContainer
                     val fill = if (positive) (if (dark) Color(0xFF20372D) else Color(0xFFE4F1E7))
-                        else (if (dark) Color(0xFF382827) else Color(0xFFFAEAE5))
+                        else colors.errorContainer
                     val line = if (positive) (if (dark) Color(0xFF719D83) else Color(0xFF71927C))
                         else (if (dark) Color(0xFFB17E74) else Color(0xFFAE776B))
                     val shape = RoundedCornerShape(8.dp)

@@ -108,133 +108,140 @@ fun SettingsScreen(
     BackHandler(enabled = section != Section.INDEX) { back() }
     rememberSaveableStateHolder().SaveableStateProvider(section.name) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
-        val viewHeight = maxHeight
-        val short = viewHeight < 650.dp
-        val themePage = section == Section.THEMES
-        val titleSize = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * .065f).coerceIn(30f, 38f)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
-            Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.CenterStart) {
-                OutlinedButton(onClick = ::back, shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.height(44.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface), contentPadding = PaddingValues(start = 10.dp, end = if (themePage) 13.dp else 14.dp)) {
-                    Glyph("m14 5-7 7 7 7", 17, MaterialTheme.colorScheme.onSurface)
-                    Spacer(Modifier.width(if (themePage) 6.dp else 5.dp))
-                    Text(if (themePage) "Configurações" else "Voltar", fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            Spacer(Modifier.height(if (themePage && short) 16.dp else if (themePage) 22.dp else 24.dp))
-            val titleLine = titleSize * 1.13f
-            val titleModifier = if (section == Section.INDEX || themePage) Modifier.settingsLineBox(titleLine) else Modifier
-            Text(section.label, modifier = titleModifier.semantics { heading() },
-                style = MaterialTheme.typography.headlineLarge.copy(platformStyle = PlatformTextStyle(includeFontPadding = false),
-                    lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)),
-                fontSize = titleSize.sp, lineHeight = titleLine.sp, fontWeight = FontWeight(620),
-                letterSpacing = (-titleSize * .038f).sp)
-            Spacer(Modifier.height(if (themePage) 17.dp else 24.dp))
-            when (section) {
-                Section.INDEX -> {
-                    for ((heading, items) in listOf("Preferências" to listOf(Section.THEMES, Section.MEMORY, Section.ALERTS),
-                        "Dispositivo" to listOf(Section.VOICE, Section.PERMISSIONS, Section.STORAGE))) {
-                        if (heading == "Dispositivo") Spacer(Modifier.height(24.dp))
-                        GroupLabel(heading)
-                        Panel(inset = true) {
-                            for ((i, entry) in items.withIndex()) {
-                                val subtitle = when (entry) {
-                                    Section.THEMES -> appearance?.let { "${it.mode.title} · ${it.palette.title}" } ?: "Aparência e paleta"
-                                    Section.MEMORY -> "Busca e memórias guardadas"
-                                    Section.ALERTS -> "Sugestões de tarefas e horário silencioso"
-                                    Section.PERMISSIONS -> "Microfone, avisos e alarmes"
-                                    Section.VOICE -> "Fala, transcrições e assistente digital"
-                                    Section.STORAGE -> "Arquivo local e backup"
-                                    Section.INDEX -> ""
+            val viewHeight = maxHeight
+            val short = viewHeight < 650.dp
+            val themePage = section == Section.THEMES
+            val titleSize = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * .065f).coerceIn(30f, 38f)
+            Column(Modifier.fillMaxSize()) {
+                SettingsBackBar(themePage, ::back)
+                Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 28.dp)) {
+                    Spacer(Modifier.height(if (themePage && short) 16.dp else if (themePage) 22.dp else 24.dp))
+                    val titleLine = titleSize * 1.13f
+                    val titleModifier = if (section == Section.INDEX || themePage) Modifier.settingsLineBox(titleLine) else Modifier
+                    Text(section.label, modifier = titleModifier.semantics { heading() },
+                        style = MaterialTheme.typography.headlineLarge.copy(platformStyle = PlatformTextStyle(includeFontPadding = false),
+                            lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None)),
+                        fontSize = titleSize.sp, lineHeight = titleLine.sp, fontWeight = FontWeight(620),
+                        letterSpacing = (-titleSize * .038f).sp)
+                    Spacer(Modifier.height(if (themePage) 17.dp else 24.dp))
+                    when (section) {
+                        Section.INDEX -> {
+                            for ((heading, items) in listOf("Preferências" to listOf(Section.THEMES, Section.MEMORY, Section.ALERTS),
+                                "Dispositivo" to listOf(Section.VOICE, Section.PERMISSIONS, Section.STORAGE))) {
+                                if (heading == "Dispositivo") Spacer(Modifier.height(24.dp))
+                                GroupLabel(heading)
+                                Panel(inset = true) {
+                                    for ((i, entry) in items.withIndex()) {
+                                        val subtitle = when (entry) {
+                                            Section.THEMES -> appearance?.let { "${it.mode.title} · ${it.palette.title}" } ?: "Aparência e paleta"
+                                            Section.MEMORY -> "Busca e memórias guardadas"
+                                            Section.ALERTS -> "Sugestões de tarefas e horário silencioso"
+                                            Section.PERMISSIONS -> "Microfone, avisos e alarmes"
+                                            Section.VOICE -> "Fala, transcrições e assistente digital"
+                                            Section.STORAGE -> "Arquivo local e backup"
+                                            Section.INDEX -> ""
+                                        }
+                                        if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                        SettingLink(entry.label, subtitle, entry.path) { open(entry) }
+                                    }
                                 }
-                                if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                                SettingLink(entry.label, subtitle, entry.path) { open(entry) }
+                            }
+                        }
+                        Section.THEMES -> ThemeOptions(appearance ?: OrionAppearance(), appearance != null && !updating,
+                            { change -> update("Não foi possível salvar o tema.") { onSetAppearance(change) } }, presencePreview,
+                            if (short) 132.dp else (viewHeight * .23f).coerceIn(144.dp, 204.dp), if (short) 14.dp else 21.dp)
+                        Section.MEMORY -> {
+                            GroupLabel("Busca")
+                            SettingSwitch("Personalização adaptativa", "Dê prioridade às memórias recentes e importantes quando houver vários resultados.",
+                                personalizationEnabled, !updating) { selected ->
+                                update("Não foi possível atualizar a personalização.") { onSetPersonalizationEnabled(selected) }
+                            }
+                            SpaceGroup("Memórias guardadas")
+                            Panel { SettingLink("Ver memórias", "Abrir a aba Memórias no Arquivo", Section.MEMORY.path, onOpenMemories) }
+                            SpaceGroup("No aplicativo Android")
+                            Panel {
+                                Disclosure("Privacidade de cada memória", "Ao criar ou corrigir uma memória, escolha se ela pode aparecer na busca e no contexto do chat.")
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Disclosure("Como a personalização funciona", "A importância e a recência ajudam a ordenar a busca. Seu retorno sobre as sugestões também ajuda a ajustar o horário dos avisos.")
+                            }
+                        }
+                        Section.ALERTS -> {
+                            GroupLabel("No Arquivo")
+                            SettingSwitch("Sugestões de tarefas", "Receba sugestões sobre suas tarefas em aberto.",
+                                sentinelEnabled, !updating) { selected ->
+                                update("Não foi possível atualizar as sugestões.") { onSetSentinelEnabled(selected) }
+                            }
+                            SpaceGroup("No aplicativo Android")
+                            Panel { Detail("Horário silencioso", "Das 22h às 8h, as sugestões ficam pausadas.") }
+                            Spacer(Modifier.height(12.dp))
+                            AndroidAccess(onlyNotifications = true)
+                        }
+                        Section.PERMISSIONS -> {
+                            GroupLabel("Neste aparelho")
+                            AndroidAccess(onlyNotifications = false)
+                        }
+                        Section.VOICE -> {
+                            GroupLabel("Fala")
+                            Panel { SettingLink("Abrir voz", "Reconhecimento local, conversas e histórico de transcrições.", Section.VOICE.path, onOpenVoice) }
+                            SpaceGroup("No aplicativo Android")
+                            Panel {
+                                Detail("Assistente digital padrão", when (assistantRole) {
+                                    OrionAssistantRoleState.UNAVAILABLE -> "Indisponível neste aparelho"
+                                    OrionAssistantRoleState.NOT_SELECTED -> "O.R.I.O.N. não está selecionado"
+                                    OrionAssistantRoleState.SELECTED_INACTIVE -> "Selecionado, aguardando o serviço do Android"
+                                    OrionAssistantRoleState.ACTIVE -> "O.R.I.O.N. está ativo"
+                                })
+                                if (assistantRole != OrionAssistantRoleState.UNAVAILABLE) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    SettingLink("Configurar assistente no Android", "Abrir os aplicativos padrão do aparelho", Section.PERMISSIONS.path) {
+                                        if (!onConfigureAssistant()) error = "Não foi possível abrir os apps padrão do Android."
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.height(24.dp))
+                            ambientControls()
+                        }
+                        Section.STORAGE -> {
+                            GroupLabel("Neste aparelho")
+                            Panel {
+                                Detail("Arquivo local", "Os registros confirmados ficam guardados neste dispositivo.")
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                SettingLink("Abrir Arquivo", "Ver e gerenciar os registros confirmados", Section.STORAGE.path, onOpenArchive)
+                            }
+                            SpaceGroup("No aplicativo Android")
+                            Panel {
+                                Detail("Armazenamento no aparelho", "O acesso aos registros depende do desbloqueio do usuário.")
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                Detail("Backup do app: desativado", "Os registros ficam neste dispositivo.")
+                                val config = report.subsystems[OrionSubsystem.CONFIGURATION]
+                                if (config != OrionHealthStatus.HEALTHY) {
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                                    Detail("Configurações locais", if (config == OrionHealthStatus.FAILED) "Falha na leitura" else "Aguardando disponibilidade")
+                                }
                             }
                         }
                     }
-                }
-                Section.THEMES -> ThemeOptions(appearance ?: OrionAppearance(), appearance != null && !updating,
-                    { change -> update("Não foi possível salvar o tema.") { onSetAppearance(change) } }, presencePreview,
-                    if (short) 132.dp else (viewHeight * .23f).coerceIn(144.dp, 204.dp), if (short) 14.dp else 21.dp)
-                Section.MEMORY -> {
-                    GroupLabel("Busca")
-                    SettingSwitch("Personalização adaptativa", "Dê prioridade às memórias recentes e importantes quando houver vários resultados.",
-                        personalizationEnabled, !updating) { selected ->
-                        update("Não foi possível atualizar a personalização.") { onSetPersonalizationEnabled(selected) }
-                    }
-                    SpaceGroup("Memórias guardadas")
-                    Panel { SettingLink("Ver memórias", "Abrir a aba Memórias no Arquivo", Section.MEMORY.path, onOpenMemories) }
-                    SpaceGroup("No aplicativo Android")
-                    Panel {
-                        Disclosure("Privacidade de cada memória", "Ao criar ou corrigir uma memória, escolha se ela pode aparecer na busca e no contexto do chat.")
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Disclosure("Como a personalização funciona", "A importância e a recência ajudam a ordenar a busca. Seu retorno sobre as sugestões também ajuda a ajustar o horário dos avisos.")
-                    }
-                }
-                Section.ALERTS -> {
-                    GroupLabel("No Arquivo")
-                    SettingSwitch("Sugestões de tarefas", "Receba sugestões sobre suas tarefas em aberto.",
-                        sentinelEnabled, !updating) { selected ->
-                        update("Não foi possível atualizar as sugestões.") { onSetSentinelEnabled(selected) }
-                    }
-                    SpaceGroup("No aplicativo Android")
-                    Panel { Detail("Horário silencioso", "Das 22h às 8h, as sugestões ficam pausadas.") }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     Spacer(Modifier.height(12.dp))
-                    AndroidAccess(onlyNotifications = true)
-                }
-                Section.PERMISSIONS -> {
-                    GroupLabel("Neste aparelho")
-                    AndroidAccess(onlyNotifications = false)
-                }
-                Section.VOICE -> {
-                    GroupLabel("Fala")
-                    Panel { SettingLink("Abrir voz", "Reconhecimento local, conversas e histórico de transcrições.", Section.VOICE.path, onOpenVoice) }
-                    SpaceGroup("No aplicativo Android")
-                    Panel {
-                        Detail("Assistente digital padrão", when (assistantRole) {
-                            OrionAssistantRoleState.UNAVAILABLE -> "Indisponível neste aparelho"
-                            OrionAssistantRoleState.NOT_SELECTED -> "O.R.I.O.N. não está selecionado"
-                            OrionAssistantRoleState.SELECTED_INACTIVE -> "Selecionado, aguardando o serviço do Android"
-                            OrionAssistantRoleState.ACTIVE -> "O.R.I.O.N. está ativo"
-                        })
-                        if (assistantRole != OrionAssistantRoleState.UNAVAILABLE) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            SettingLink("Configurar assistente no Android", "Abrir os aplicativos padrão do aparelho", Section.PERMISSIONS.path) {
-                                if (!onConfigureAssistant()) error = "Não foi possível abrir os apps padrão do Android."
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(24.dp))
-                    ambientControls()
-                }
-                Section.STORAGE -> {
-                    GroupLabel("Neste aparelho")
-                    Panel {
-                        Detail("Arquivo local", "Os registros confirmados ficam guardados neste dispositivo.")
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        SettingLink("Abrir Arquivo", "Ver e gerenciar os registros confirmados", Section.STORAGE.path, onOpenArchive)
-                    }
-                    SpaceGroup("No aplicativo Android")
-                    Panel {
-                        Detail("Armazenamento no aparelho", "O acesso aos registros depende do desbloqueio do usuário.")
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                        Detail("Backup do app: desativado", "Os registros ficam neste dispositivo.")
-                        val config = report.subsystems[OrionSubsystem.CONFIGURATION]
-                        if (config != OrionHealthStatus.HEALTHY) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                            Detail("Configurações locais", if (config == OrionHealthStatus.FAILED) "Falha na leitura" else "Aguardando disponibilidade")
-                        }
-                    }
                 }
             }
-            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Spacer(Modifier.height(12.dp))
-        }
         }
     }
+}
+
+@Composable
+private fun SettingsBackBar(themePage: Boolean, onBack: () -> Unit) {
+    Box(Modifier.fillMaxWidth().height(64.dp), contentAlignment = Alignment.CenterStart) {
+        OutlinedButton(onClick = onBack, shape = MaterialTheme.shapes.small,
+            modifier = Modifier.heightIn(min = 44.dp), border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            colors = ButtonDefaults.outlinedButtonColors(containerColor = MaterialTheme.colorScheme.surface,
+                contentColor = MaterialTheme.colorScheme.onSurface), contentPadding = PaddingValues(start = 10.dp, end = if (themePage) 13.dp else 14.dp)) {
+            Glyph("m14 5-7 7 7 7", 17, MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.width(if (themePage) 6.dp else 5.dp))
+            Text(if (themePage) "Configurações" else "Voltar", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 }
 
 @Composable

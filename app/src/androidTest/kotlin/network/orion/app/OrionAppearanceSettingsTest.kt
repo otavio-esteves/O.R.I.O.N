@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertWidthIsEqualTo
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -57,22 +58,30 @@ class OrionAppearanceSettingsTest {
         val runtime = checkNotNull((compose.activity.application as OrionApplication).mainRuntime)
         compose.waitUntil(30_000) { runtime.appearance.value != null }
         val before = checkNotNull(runtime.appearance.value)
+        fun choose(label: String) {
+            val option = compose.onNodeWithText(label)
+            option.performScrollTo()
+            compose.waitUntil(10_000) {
+                compose.onAllNodes(hasText(label) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            option.performClick()
+        }
         try {
             compose.openOrionDestination("Ajustes")
             compose.onNodeWithText("Temas").performClick()
-            compose.onNodeWithText("Claro").performScrollTo().performClick()
-            compose.waitUntil { runtime.appearance.value?.mode == OrionDisplayMode.LIGHT }
-            compose.onNodeWithText("Nuvens").performScrollTo().performClick()
-            compose.waitUntil { runtime.appearance.value?.material == OrionMaterial.CLOUDS }
-            compose.onNodeWithText("Preto").performScrollTo().performClick()
-            compose.waitUntil { runtime.appearance.value?.palette == OrionPalette.BLACK }
+            choose("Claro")
+            compose.waitUntil(10_000) { runtime.appearance.value?.mode == OrionDisplayMode.LIGHT }
+            choose("Nuvens")
+            compose.waitUntil(10_000) { runtime.appearance.value?.material == OrionMaterial.CLOUDS }
+            choose("Preto")
+            compose.waitUntil(10_000) { runtime.appearance.value?.palette == OrionPalette.BLACK }
             compose.activityRule.scenario.recreate()
             for (text in listOf("Preto", "Claro", "Nuvens")) compose.onNodeWithText(text).performScrollTo().assertIsSelected()
-            compose.onNodeWithText("Seguir tema do sistema").performScrollTo().performClick()
-            compose.waitUntil { runtime.appearance.value?.mode == OrionDisplayMode.SYSTEM }
+            choose("Seguir tema do sistema")
+            compose.waitUntil(10_000) { runtime.appearance.value?.mode == OrionDisplayMode.SYSTEM }
             compose.onNodeWithText("Seguir tema do sistema").assertIsOn()
-            compose.onNodeWithText("Escuro").performScrollTo().performClick()
-            compose.waitUntil { runtime.appearance.value?.mode == OrionDisplayMode.DARK }
+            choose("Escuro")
+            compose.waitUntil(10_000) { runtime.appearance.value?.mode == OrionDisplayMode.DARK }
             compose.onNodeWithText("Seguir tema do sistema").performScrollTo().assertIsOff()
         } finally {
             runBlocking { check(runtime.setAppearance { before }) }
@@ -91,6 +100,7 @@ class OrionAppearanceSettingsTest {
         compose.onNodeWithTag("orion_reminders").performScrollToNode(hasText("Permitir alertas exatos"))
         compose.onNodeWithText("Do que você quer se lembrar?").assertDoesNotExist()
         compose.openOrionDestination("Timers")
+        compose.onNodeWithText("Recursos").assertExists()
         compose.onNodeWithContentDescription("Recursos").performClick()
         for (category in listOf("lembretes", "tarefas", "memórias", "timers")) {
             compose.onNodeWithText("Gerenciar $category").assertDoesNotExist()

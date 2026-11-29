@@ -93,8 +93,8 @@ class OrionChatScreenTest {
         compose.onNodeWithText("“$phrase”").assertIsDisplayed()
         val saved = runBlocking(Dispatchers.IO) { checkNotNull(kernel.query.find(reminderId)) }
         assertEquals(ReminderAlertState.DISABLED, saved.alertState)
-        compose.onNodeWithTag("orion_reminders").performScrollToNode(hasText("Confirmar alerta único"))
-        compose.onNodeWithText("Confirmar alerta único").assertIsEnabled().performClick()
+        compose.onNodeWithTag("orion_reminders").performScrollToNode(hasText("Autorizar aviso falado"))
+        compose.onNodeWithText("Autorizar aviso falado").assertIsEnabled().performClick()
         compose.waitUntil(15_000) {
             runBlocking(Dispatchers.IO) {
                 kernel.query.find(reminderId)?.alertState in setOf(

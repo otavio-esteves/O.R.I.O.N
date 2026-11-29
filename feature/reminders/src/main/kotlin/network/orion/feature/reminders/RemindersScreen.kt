@@ -118,11 +118,14 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
         stateDescription = if (busy) "Carregando lembretes" else "Lembretes atualizados"
     }) {
         item {
-            Text(if (!archiveTools) "Lembretes" else if (recordId == null) "Alertas e sugestões" else "Alertas e adiamento", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(6.dp))
-            Text(if (deliveryGateway == null) "Lembretes ficam salvos. Alertas automáticos ainda não estão disponíveis."
-                else "Lembretes ficam salvos. Ative e confirme um alerta único para receber uma notificação.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OrionPageHeading(
+                title = if (!archiveTools) "Lembretes" else if (recordId == null) "Alertas e sugestões" else "Alertas e adiamento",
+                description = when {
+                    deliveryGateway == null -> "Lembretes ficam salvos. Alertas automáticos ainda não estão disponíveis."
+                    archiveTools && recordId == null -> "Abra um lembrete no Arquivo para escolher como receber o aviso."
+                    else -> "Escolha um aviso falado ou uma notificação e confirme a entrega."
+                },
+            )
         }
         if (recordId == null && ambientReminder != null && onPrepareAmbientReminder != null) item {
             val scheduledAt = remember(ambientReminder.scheduledAt, ambientReminder.zoneId) {
@@ -133,7 +136,7 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Sugestão da escuta ambiental", style = MaterialTheme.typography.labelLarge)
                     Text("${ambientReminder.title} · $scheduledAt")
-                    Button(enabled = !busy, onClick = { run {
+                    Button(shape = MaterialTheme.shapes.small, enabled = !busy, onClick = { run {
                         message = when (onPrepareAmbientReminder(ambientReminder)) {
                             CreateReminderResult.QUEUED -> "Falta confirmar para salvar o lembrete."
                             CreateReminderResult.REJECTED -> "A sugestão ficou indisponível. Revise o horário."
@@ -223,7 +226,7 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
                         Text(java.time.format.DateTimeFormatter.ofPattern("dd/MM/uuuu HH:mm XXX '['VV']'")
                             .withZone(preview.rule.zoneId).format(occurrence.delivery.scheduledAt))
                     }
-                    Button(enabled = !busy, onClick = { run {
+                    Button(shape = MaterialTheme.shapes.small, enabled = !busy, onClick = { run {
                         message = when (deliveryGateway?.confirmSeries(preview)) {
                             ReminderDeliveryOutcome.ENABLED -> { seriesPreview = null; "Série de alertas autorizada." }
                             ReminderDeliveryOutcome.QUEUED -> "Confirmação recebida. Atualize para consultar o resultado."
@@ -231,37 +234,40 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
                         }
                         reload()
                     } }) { Text("Confirmar todos os horários") }
-                    TextButton(onClick = { seriesPreview = null }) { Text("Voltar") }
+                    TextButton(onClick = { seriesPreview = null }) { Text("Fechar prévia") }
                 }
             }
         } }
         deliveryPreview?.let { preview -> item {
-            OutlinedCard(Modifier.fillMaxWidth().testTag("orion_reminder_delivery_confirmation")) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(if (preview.spokenText == null) "Ativar um alerta para este lembrete?" else "Autorizar o aviso em voz alta?")
-                    Text(deliveryReminder?.title ?: "Lembrete selecionado")
-                    val zone = try { java.time.ZoneId.of(deliveryReminder?.zoneId.orEmpty()) }
-                        catch (_: java.time.DateTimeException) { java.time.ZoneId.of("UTC") }
-                    Text(DateTimeFormatter.ofPattern("dd/MM/uuuu 'às' HH:mm '('VV')'",
-                        Locale.forLanguageTag("pt-BR")).withZone(zone).format(preview.scheduledAt))
-                    if (preview.spokenText != null) {
-                        Text("O Orion poderá falar mesmo com a tela bloqueada.")
-                        Text("“${preview.spokenText}”")
-                        Text("Das 22h às 8h, com atraso de 15 minutos ou mais, ou se o áudio estiver indisponível, " +
-                            "você receberá a notificação “Você tem um lembrete.”")
-                    } else Text("A notificação mostrará: Você tem um lembrete.")
-                    Text("Solicitar horário exato quando permitido; caso contrário, usar entrega aproximada. " +
-                        "Após interrupção, este único alerta pode chegar até 24 horas depois. Adiar exige nova ativação.")
-                    Button(enabled = !busy, onClick = { run {
-                        message = when (deliveryGateway?.confirm(preview)) {
-                            ReminderDeliveryOutcome.ENABLED -> { deliveryPreview = null; "Alerta autorizado. Consulte a precisão após atualizar." }
-                            ReminderDeliveryOutcome.QUEUED -> "Confirmação recebida. Atualize para consultar o resultado."
-                            else -> "Não foi possível ativar o alerta. Atualize e confirme novamente."
-                        }
-                        reload()
-                    } }) { Text("Confirmar alerta único") }
-                    TextButton(onClick = { deliveryPreview = null; deliveryReminder = null }) { Text("Voltar") }
-                }
+            OrionPanel(Modifier.testTag("orion_reminder_delivery_confirmation")) {
+                val spokenText = preview.spokenText
+                Text(if (spokenText == null) "Ativar um alerta para este lembrete?" else "Autorizar o aviso em voz alta?",
+                    Modifier.semantics { heading() }, style = OrionTextStyle(19f, 620, 24f, -.35f))
+                Text(deliveryReminder?.title ?: "Lembrete selecionado", style = MaterialTheme.typography.titleMedium)
+                val zone = try { java.time.ZoneId.of(deliveryReminder?.zoneId.orEmpty()) }
+                    catch (_: java.time.DateTimeException) { java.time.ZoneId.of("UTC") }
+                Text(DateTimeFormatter.ofPattern("dd/MM/uuuu 'às' HH:mm '('VV')'",
+                    Locale.forLanguageTag("pt-BR")).withZone(zone).format(preview.scheduledAt),
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                if (spokenText != null) {
+                    Text("“$spokenText”", style = OrionTextStyle(20f, 550, 27f, -.35f))
+                    Text("O Orion poderá falar mesmo com a tela bloqueada.", style = MaterialTheme.typography.bodyMedium)
+                    Text("Das 22h às 8h, com atraso de 15 minutos ou mais, ou se o áudio estiver indisponível, " +
+                        "você receberá a notificação “Você tem um lembrete.”", style = MaterialTheme.typography.bodyMedium)
+                } else Text("A notificação mostrará: Você tem um lembrete.")
+                Text("Solicitar horário exato quando permitido; caso contrário, usar entrega aproximada. " +
+                    "Após interrupção, este único alerta pode chegar até 24 horas depois. Adiar exige nova ativação.",
+                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = MaterialTheme.shapes.small, enabled = !busy, onClick = { run {
+                    message = when (deliveryGateway?.confirm(preview)) {
+                        ReminderDeliveryOutcome.ENABLED -> { deliveryPreview = null; "Alerta autorizado. Consulte a precisão após atualizar." }
+                        ReminderDeliveryOutcome.QUEUED -> "Confirmação recebida. Atualize para consultar o resultado."
+                        else -> "Não foi possível ativar o alerta. Atualize e confirme novamente."
+                    }
+                    reload()
+                } }) { Text(if (spokenText == null) "Confirmar alerta único" else "Autorizar aviso falado") }
+                TextButton(onClick = { deliveryPreview = null; deliveryReminder = null }) { Text("Fechar prévia") }
             }
         } }
 
@@ -276,7 +282,7 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
                     Text("$verb este lembrete?", style = MaterialTheme.typography.titleMedium)
                     Text(action.title ?: "Conteúdo indisponível ou pedido desatualizado. Descarte este pedido e tente novamente.")
                     Column {
-                        Button(enabled = !busy && action.title != null, onClick = { run {
+                        Button(shape = MaterialTheme.shapes.small, enabled = !busy && action.title != null, onClick = { run {
                             message = when (gateway.confirm(action.actionId, action.version)) {
                                 ReminderOperationOutcome.APPLIED -> "Alteração concluída."
                                 ReminderOperationOutcome.QUEUED -> "Confirmação recebida. Atualize para consultar o resultado."

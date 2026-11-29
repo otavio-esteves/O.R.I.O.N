@@ -66,7 +66,7 @@ import network.orion.core.queries.reminders.*
 import network.orion.core.queries.tasks.*
 import network.orion.core.queries.timers.*
 import network.orion.feature.home.OrionTextStyle
-import network.orion.feature.home.orionLineBox
+import network.orion.feature.home.OrionPageHeading
 import network.orion.feature.home.OrionConfirmationBranch
 import network.orion.feature.home.OrionHomeEntry
 
@@ -231,9 +231,9 @@ internal fun FileAction(label: String, icon: Int, onClick: () -> Unit, enabled: 
     primary: Boolean = false, danger: Boolean = false) {
     val colors = MaterialTheme.colorScheme
     val dark = colors.background.luminance() < .5f
-    val ink = when { danger -> if (dark) Color(0xFFFFB4AA) else Color(0xFF913D32)
+    val ink = when { danger -> colors.onErrorContainer
         primary -> colors.onPrimary; else -> colors.onSurface }
-    val fill = when { danger -> if (dark) Color(0xFF382827) else Color(0xFFFAEAE5)
+    val fill = when { danger -> colors.errorContainer
         primary -> colors.primary; else -> colors.surface }
     OutlinedButton(onClick = onClick, enabled = enabled, modifier = Modifier.heightIn(min = 44.dp),
         shape = RoundedCornerShape(8.dp), border = BorderStroke(1.dp,
@@ -244,13 +244,6 @@ internal fun FileAction(label: String, icon: Int, onClick: () -> Unit, enabled: 
         Spacer(Modifier.width(7.dp))
         Text(label, fontSize = 14.sp, lineHeight = 18.sp, fontWeight = FontWeight.Medium)
     }
-}
-
-@Composable
-private fun FileHeading(title: String, singleLine: Boolean = false) {
-    val size = (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp * .065f).coerceIn(30f, 38f)
-    Text(title, modifier = if (singleLine) Modifier.orionLineBox(size * 1.13f) else Modifier,
-        style = OrionTextStyle(size, 620, size * 1.13f, -size * .038f))
 }
 
 @Composable
@@ -318,7 +311,7 @@ internal fun OrionArchiveScreen(page: OrionArchivePage?, open: (String) -> Unit,
         LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("orion_archive")) {
             item {
                 Spacer(Modifier.height(26.dp))
-                FileHeading("Arquivo", singleLine = true)
+                OrionPageHeading("Arquivo")
                 Spacer(Modifier.height(18.dp))
                 ArchiveTabs(tab, onTab)
             }
@@ -416,13 +409,27 @@ internal fun OrionArchiveScreen(page: OrionArchivePage?, open: (String) -> Unit,
         Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Registros guardados neste aparelho.", Modifier.weight(1f), fontSize = 11.sp, color = colors.onSurfaceVariant)
             Box {
-                IconButton(onClick = { tools = true }) {
-                    Icon(painterResource(network.orion.feature.home.R.drawable.orion_menu), "Recursos", Modifier.size(17.dp), tint = colors.onSurfaceVariant)
+                OutlinedButton(onClick = { tools = true }, shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.heightIn(min = 48.dp).semantics { contentDescription = "Recursos" },
+                    border = BorderStroke(1.dp, colors.outline),
+                    colors = ButtonDefaults.outlinedButtonColors(containerColor = colors.surface, contentColor = colors.onSurface),
+                    contentPadding = PaddingValues(horizontal = 12.dp)) {
+                    Icon(painterResource(network.orion.feature.home.R.drawable.orion_menu), null, Modifier.size(16.dp))
+                    Spacer(Modifier.width(7.dp))
+                    Text("Recursos", style = OrionTextStyle(14f, 500, 18f))
                 }
-                DropdownMenu(expanded = tools, onDismissRequest = { tools = false }) {
+                DropdownMenu(expanded = tools, onDismissRequest = { tools = false }, shape = MaterialTheme.shapes.medium,
+                    containerColor = colors.surface, border = BorderStroke(1.dp, colors.outlineVariant)) {
                     DropdownMenuItem(text = { Text("Atualizar arquivo") }, onClick = { tools = false; refresh() })
-                    for (name in listOf("Notificações", "Dispositivo", "Atividade", "Diagnóstico")) {
+                    HorizontalDivider(color = colors.outlineVariant)
+                    for ((name, icon) in listOf(
+                        "Notificações" to network.orion.feature.home.R.drawable.orion_notifications,
+                        "Dispositivo" to network.orion.feature.home.R.drawable.orion_device,
+                        "Atividade" to network.orion.feature.home.R.drawable.orion_activity,
+                        "Diagnóstico" to network.orion.feature.home.R.drawable.orion_diagnostics,
+                    )) {
                         DropdownMenuItem(text = { Text(name) },
+                            leadingIcon = { Icon(painterResource(icon), null, Modifier.size(18.dp), tint = colors.onSurfaceVariant) },
                             onClick = { tools = false; open(name) })
                     }
                 }
@@ -517,7 +524,7 @@ internal fun OrionArchiveDetail(record: OrionArchiveRecord?, loading: Boolean, o
     refresh: suspend () -> Unit, receipt: String? = null, sourcePhrase: String? = null, today: java.time.LocalDate? = null) {
     if (record == null) {
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth()) else Column {
-            Spacer(Modifier.height(26.dp)); FileHeading("Registro indisponível")
+            Spacer(Modifier.height(26.dp)); OrionPageHeading("Registro indisponível")
             Spacer(Modifier.height(18.dp))
             FileAction("Ver arquivo", network.orion.feature.home.R.drawable.orion_archive, { open("Arquivo") })
         }
@@ -646,7 +653,7 @@ internal fun OrionArchiveDetail(record: OrionArchiveRecord?, loading: Boolean, o
                     Text(type, color = colors.secondary, fontSize = 13.sp)
                 }
                 Spacer(Modifier.height(12.dp))
-                FileHeading(entry.title)
+                OrionPageHeading(entry.title)
                 Spacer(Modifier.height(7.dp))
                 val feminine = entry.destination == "Memórias" || entry.destination == "Tarefas"
                 Text(stamp(entry)?.let { (if (feminine) "Criada em " else "Criado em ") + it } ?: "Data de criação não registrada",

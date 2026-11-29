@@ -12,6 +12,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import network.orion.core.queries.activity.*
+import network.orion.feature.home.OrionPageHeading
+import network.orion.feature.home.formatOrionEventTime
 
 @Composable
 fun ActivityScreen(gateway: ActivityGateway, recoveryVersion: Instant? = null) {
@@ -34,9 +36,7 @@ fun ActivityScreen(gateway: ActivityGateway, recoveryVersion: Instant? = null) {
     LaunchedEffect(gateway, recoveryVersion) { load(false) }
     LazyColumn(Modifier.fillMaxSize().testTag("orion_activity"), contentPadding = PaddingValues(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Text("Atividade", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(6.dp))
-            Text("Histórico local de pedidos e alterações.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OrionPageHeading("Atividade", "Histórico local de pedidos e alterações.")
         }
         item {
             OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { if (!busy) { busy = true; scope.launch { load(false) } } }, enabled = !busy) { Text("Atualizar atividade") }
@@ -44,13 +44,13 @@ fun ActivityScreen(gateway: ActivityGateway, recoveryVersion: Instant? = null) {
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (unavailable) item { Text("Histórico indisponível. Tente atualizar quando o Core estiver pronto.") }
         if (!busy && !unavailable && entries.isEmpty()) item { Text("Nenhuma atividade registrada.") }
-        itemsIndexed(entries) { _, entry ->
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text(label(entry.code), style = MaterialTheme.typography.titleMedium)
-                    Text(status(entry.status))
-                    Text(entry.occurredAt.toString(), style = MaterialTheme.typography.bodySmall)
-                }
+        itemsIndexed(entries) { index, entry ->
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (index > 0) HorizontalDivider(Modifier.padding(bottom = 6.dp))
+                Text(label(entry.code), style = MaterialTheme.typography.titleMedium)
+                Text(status(entry.status), style = MaterialTheme.typography.bodyMedium)
+                Text(formatOrionEventTime(entry.occurredAt), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (next != null) item {

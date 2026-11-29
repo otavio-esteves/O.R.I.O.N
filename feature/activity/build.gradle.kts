@@ -9,6 +9,7 @@ android {
     defaultConfig { minSdk = libs.versions.min.sdk.get().toInt() }
 }
 dependencies {
+    implementation(project(":feature:home"))
     implementation(project(":core:queries"))
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)

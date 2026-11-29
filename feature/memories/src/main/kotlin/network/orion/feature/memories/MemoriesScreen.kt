@@ -105,10 +105,10 @@ fun MemoriesScreen(gateway: MemoryGateway, recoveryVersion: Instant? = null, ini
     }
     LazyColumn(Modifier.fillMaxSize().testTag("orion_memories"), contentPadding = PaddingValues(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
-            Text(if (!archiveTools) "Memórias" else if (recordId == null) "Buscar e selecionar memórias" else "Conteúdo e afirmações", style=MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(6.dp))
-            if (!archiveTools) Text("Guarde uma informação pessoal declarada por você. Nenhuma memória é inferida automaticamente.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OrionPageHeading(
+                title = if (!archiveTools) "Memórias" else if (recordId == null) "Buscar e selecionar memórias" else "Conteúdo e afirmações",
+                description = if (archiveTools) null else "Guarde uma informação pessoal declarada por você. Nenhuma memória é inferida automaticamente.",
+            )
         }
         if (!archiveTools) item {
             OutlinedCard(Modifier.fillMaxWidth()) {
@@ -153,7 +153,7 @@ fun MemoriesScreen(gateway: MemoryGateway, recoveryVersion: Instant? = null, ini
                     }
                     Text(action.content ?: "Conteúdo indisponível ou pedido desatualizado. Descarte este pedido e tente novamente.")
                     if (action.operation==MemoryOperation.DELETE) Text("A informação e suas cópias de processamento serão removidas. O histórico mínimo da operação será preservado.")
-                    Button(enabled=!busy && action.content!=null,onClick={ run {
+                    Button(shape = MaterialTheme.shapes.small, enabled =!busy && action.content!=null,onClick={ run {
                         message=when (gateway.confirm(action.actionId,action.version)) {
                             MemoryOperationOutcome.APPLIED -> when (action.operation) {
                                 MemoryOperation.CREATE -> "Memória guardada."

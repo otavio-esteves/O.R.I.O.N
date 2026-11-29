@@ -2,6 +2,11 @@ package network.orion.app.voice
 
 import network.orion.feature.home.OrionPresence
 import network.orion.feature.home.OrionPresencePosture
+import network.orion.feature.home.OrionGlyph
+import network.orion.feature.home.OrionPageHeading
+import network.orion.feature.home.OrionPanel
+import network.orion.feature.home.OrionPrototypeButton
+import network.orion.feature.home.OrionSectionLabel
 import android.Manifest
 import android.content.*
 import android.content.pm.PackageManager
@@ -18,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -26,11 +32,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -244,11 +250,14 @@ internal fun OrionPushToTalkScreen(
         )
         return
     }
+    val side = (LocalConfiguration.current.screenWidthDp * .056f).coerceIn(20f, 34f).dp
     Column(
-        Modifier.fillMaxWidth().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp, vertical = 24.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().wrapContentSize(Alignment.TopCenter)
+            .widthIn(max = 540.dp).fillMaxWidth().verticalScroll(rememberScrollState())
+            .padding(start = side, end = side, top = 12.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        network.orion.feature.home.OrionPrototypeButton("Configurações",onCancel,network.orion.feature.home.OrionGlyph.BACK)
+        OrionPrototypeButton("Configurações", onCancel, OrionGlyph.BACK)
         val posture = when {
             denied || !modelPresent -> OrionPresencePosture.UNAVAILABLE
             awaitingPermission != null || state == OrionVoiceSessionState.CONNECTING -> OrionPresencePosture.WAITING
@@ -260,8 +269,7 @@ internal fun OrionPushToTalkScreen(
             else -> OrionPresencePosture.IDLE
         }
         OrionPresence(Modifier.fillMaxWidth().height(182.dp), posture = posture, volume = volume)
-        Text(if (recording) "Estou ouvindo." else if (posture == OrionPresencePosture.REVIEW) "Vamos revisar?" else "Em voz alta",
-            style = typography.headlineSmall, modifier = Modifier.semantics { heading() })
+        OrionPageHeading(if (recording) "Estou ouvindo." else if (posture == OrionPresencePosture.REVIEW) "Vamos revisar?" else "Em voz alta")
         if (modelPresent) {
             if (!conversation) {
                 Button(
@@ -309,28 +317,30 @@ internal fun OrionPushToTalkScreen(
                     style = typography.bodyMedium, color = colors.onSurfaceVariant)
             }
         } else {
-            Text("Reconhecimento de fala", style = typography.titleMedium)
-            Text(
-                if (modelBundled) "Instale o modelo que acompanha o aplicativo para transcrever no próprio aparelho."
-                else "Escolha um arquivo de modelo Whisper multilíngue para transcrever no próprio aparelho.",
-                style = typography.bodyMedium, color = colors.onSurfaceVariant,
-            )
-            Button(
-                onClick = {
-                    if (modelBundled) installModel { OrionVoiceModel.installBundled(context.applicationContext) }
-                    else modelPicker.launch(arrayOf("*/*"))
-                },
-                enabled = !importing,
-                modifier = Modifier.heightIn(min = 48.dp).testTag("orion_voice_install"),
-                shape = MaterialTheme.shapes.small,
-            ) { Text(if (importing) "Verificando modelo" else if (modelBundled) "Instalar modelo local" else "Selecionar modelo local") }
+            OrionPanel {
+                OrionSectionLabel("Reconhecimento de fala")
+                Text(
+                    if (modelBundled) "Instale o modelo que acompanha o aplicativo para transcrever no próprio aparelho."
+                    else "Escolha um arquivo de modelo Whisper multilíngue para transcrever no próprio aparelho.",
+                    style = typography.bodyMedium, color = colors.onSurfaceVariant,
+                )
+                Button(
+                    onClick = {
+                        if (modelBundled) installModel { OrionVoiceModel.installBundled(context.applicationContext) }
+                        else modelPicker.launch(arrayOf("*/*"))
+                    },
+                    enabled = !importing,
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("orion_voice_install"),
+                    shape = MaterialTheme.shapes.small,
+                ) { Text(if (importing) "Verificando modelo" else if (modelBundled) "Instalar modelo local" else "Selecionar modelo local") }
+            }
             if (status != null) Text(status, Modifier.semantics { liveRegion = LiveRegionMode.Polite },
                 color = colors.onSurface, style = typography.bodyMedium)
         }
         transcript?.let { text ->
             HorizontalDivider(color = colors.outlineVariant)
             Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Sua fala", color = colors.onSurfaceVariant, style = typography.labelMedium)
+                OrionSectionLabel("Sua fala")
                 Text(text, style = typography.bodyLarge)
                 OutlinedButton(onClick = { openWriting(text, controller.writingDialogue(editingTranscript = true)) },
                     enabled = !busy, shape = MaterialTheme.shapes.small) { Text(if (confirm || reminder != null) "Usar como rascunho" else "Ajustar por escrito") }
@@ -348,18 +358,15 @@ internal fun OrionPushToTalkScreen(
         }
         if (confirm) OutlinedButton(onClick = openTasks, shape = MaterialTheme.shapes.small) { Text("Revisar em Tarefas") }
         if (reminder != null) {
-            OutlinedCard(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.medium) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(reminder.title, style = typography.titleMedium)
-                    Text(formatReminderTime(reminder.scheduledAt, reminder.zoneId), style = typography.bodyMedium)
-                    TextButton(enabled = !reviewingReminder, onClick = ::reviewReminder) { Text("Revisar em Lembretes") }
-                }
+            OrionPanel {
+                Text(reminder.title, style = typography.titleMedium)
+                Text(formatReminderTime(reminder.scheduledAt, reminder.zoneId), style = typography.bodyMedium)
+                TextButton(enabled = !reviewingReminder, onClick = ::reviewReminder) { Text("Revisar em Lembretes") }
             }
         }
         HorizontalDivider(color = colors.outlineVariant)
-        TextButton(onClick = openHistory, modifier = Modifier.heightIn(min = 48.dp)) {
-            Text("Histórico de transcrições")
-        }
+        OrionPrototypeButton("Histórico de transcrições", openHistory, OrionGlyph.LIBRARY,
+            modifier = Modifier.heightIn(min = 48.dp))
         if (modelPresent && !busy) {
             TextButton(onClick = { modelPicker.launch(arrayOf("*/*")) }, enabled = !importing) {
                 Text("Trocar arquivo do modelo", color = colors.onSurfaceVariant)

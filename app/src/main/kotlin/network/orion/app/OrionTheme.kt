@@ -81,6 +81,8 @@ internal fun OrionTheme(appearance: OrionAppearance = OrionAppearance(), content
     val colors = appearance.palette.colors(dark)
     val scheme = remember(dark, colors) {
         val base = if (dark) darkColorScheme() else lightColorScheme()
+        val negativeText = if (dark) Color(0xFFFFB4AA) else Color(0xFF913D32)
+        val negativeSurface = if (dark) Color(0xFF382827) else Color(0xFFFAEAE5)
         base.copy(
             primary = mix(colors.text, colors.accent, .16f), onPrimary = colors.background,
             primaryContainer = colors.surface, onPrimaryContainer = colors.text,
@@ -89,6 +91,8 @@ internal fun OrionTheme(appearance: OrionAppearance = OrionAppearance(), content
             tertiary = colors.accent, onTertiary = colors.background,
             tertiaryContainer = lerp(colors.surface, colors.accent, .16f), onTertiaryContainer = colors.text,
             background = colors.background, onBackground = colors.text,
+            error = negativeText, onError = negativeSurface,
+            errorContainer = negativeSurface, onErrorContainer = negativeText,
             surface = colors.surface, onSurface = colors.text, surfaceTint = Color.Transparent,
             surfaceContainerLowest = colors.background, surfaceContainerLow = colors.paper,
             surfaceContainer = colors.surface, surfaceContainerHigh = mix(colors.surface, colors.text, .07f),
