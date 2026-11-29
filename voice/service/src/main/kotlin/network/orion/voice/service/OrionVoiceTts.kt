@@ -28,10 +28,7 @@ private suspend fun speakWithLocalEngine(context: Context, text: String, session
     val tts = TextToSpeech(context, { initialized.complete(it) }, engine)
     try {
         if (withTimeoutOrNull(2_000) { initialized.await() } != TextToSpeech.SUCCESS) return false
-        val voice = tts.voices?.filter { it.locale.language == "pt" && !it.isNetworkConnectionRequired &&
-            TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() }
-            ?.sortedByDescending { it.locale.country == "BR" }?.firstOrNull() ?: return false
-        if (tts.setVoice(voice) != TextToSpeech.SUCCESS) return false
+        if (!tts.selectOrionOfflinePortugueseVoice()) return false
         tts.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
         val started = java.util.concurrent.atomic.AtomicBoolean()
@@ -49,4 +46,12 @@ private suspend fun speakWithLocalEngine(context: Context, text: String, session
         tts.stop()
         tts.shutdown()
     }
+}
+
+/** Both interactive replies and scheduled personal reminders require installed, local voices. */
+internal fun TextToSpeech.selectOrionOfflinePortugueseVoice(): Boolean {
+    val candidates = voices.orEmpty().filter { it.locale.language == "pt" && !it.isNetworkConnectionRequired &&
+        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() }
+    val selected = candidates.maxByOrNull { it.locale.country == "BR" } ?: return false
+    return setVoice(selected) == TextToSpeech.SUCCESS
 }

@@ -192,6 +192,7 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(tasksNavigation) { if (tasksNavigation > 0) open("Tarefas") }
                 BackHandler(enabled = destination != ORION_HOME) { back() }
                 var writtenDraft by remember { mutableStateOf<network.orion.app.chat.OrionWrittenDraft?>(null) }
+                var reminderDialogue by remember { mutableStateOf(network.orion.app.voice.OrionReminderDialogue()) }
                 var chatDraft by remember { mutableStateOf("") }
                 var sourcePhrase by remember { mutableStateOf<String?>(null) }
                 var startVoice by remember { mutableStateOf(false) }
@@ -234,6 +235,7 @@ class MainActivity : ComponentActivity() {
                     }
                 }
                 LaunchedEffect(route) {
+                    if (destination != "Chat") reminderDialogue.clear()
                     if (!editor) { writtenDraft = null; sourcePhrase = null; reviewTarget = null }
                 }
                 val scope = rememberCoroutineScope()
@@ -251,7 +253,7 @@ class MainActivity : ComponentActivity() {
                             val transcript = memories.archived(network.orion.core.queries.memories.GetArchivedConversation(id, version))
                             if (routes != origin) return@launch
                             if (transcript == null) archiveMessage = "A conversa mudou ou já não está disponível."
-                            else { chatController.showArchive(id, transcript); open("Chat") }
+                            else { reminderDialogue.clear(); chatController.showArchive(id, transcript); open("Chat") }
                         }
                         return
                     }
@@ -262,15 +264,25 @@ class MainActivity : ComponentActivity() {
                     open("Registro")
                 }
                 fun prepareDraft(text: String): Boolean {
-                    val draft = network.orion.app.chat.parseWrittenDraft(text, clock.wallNow(), ZoneId.systemDefault()) ?: return false
-                    writtenDraft = draft
-                    sourcePhrase = text
+                    if (chatController.state.value.busy) return false
+                    val draft = network.orion.app.chat.parseWrittenDraft(text, clock.wallNow(), ZoneId.systemDefault(), reminderDialogue) ?: return false
                     val section = when (draft) {
+                        is network.orion.app.chat.OrionWrittenDraft.AskTime -> {
+                            if (!chatController.showLocalReply(text, draft.question)) return false
+                            chatDraft = ""
+                            open("Chat")
+                            return true
+                        }
                         is network.orion.app.chat.OrionWrittenDraft.Timer -> "Timers"
-                        is network.orion.app.chat.OrionWrittenDraft.Reminder -> "Lembretes"
+                        is network.orion.app.chat.OrionWrittenDraft.Reminder -> {
+                            if (!chatController.showLocalReply(text, draft.reviewMessage)) return false
+                            "Lembretes"
+                        }
                         is network.orion.app.chat.OrionWrittenDraft.Memory -> "Memórias"
                         is network.orion.app.chat.OrionWrittenDraft.Task -> "Tarefas"
                     }
+                    writtenDraft = draft
+                    sourcePhrase = text
                     open("criar/" + section)
                     return true
                 }
@@ -461,7 +473,7 @@ class MainActivity : ComponentActivity() {
                                     initialAfterMinutes = (writtenDraft as? network.orion.app.chat.OrionWrittenDraft.Reminder)?.afterMinutes ?: 10L,
                                     nowForCivilReview = clock::wallNow,
                                     initialCivilTime = (writtenDraft as? network.orion.app.chat.OrionWrittenDraft.Reminder)?.civilTime,
-                                    ambientReminder = ambientDraft,
+                                    ambientReminder = ambientDraft?.takeIf { it.scheduledAt > clock.wallNow() },
                                     onPrepareAmbientReminder = { draft ->
                                         if (!runtime.canReviewAmbientReminder(draft)) {
                                             runtime.dismissAmbientReminder(draft)
@@ -503,8 +515,13 @@ class MainActivity : ComponentActivity() {
                                     openTasks = { open("Tarefas") },
                                     openReminders = { open("Lembretes") },
                                     openHistory = { open(ORION_TRANSCRIPT_HISTORY) },
-                                    openWriting = { transcript -> if (transcript != null) chatDraft = transcript; open("Chat") },
-                                    onCancel = ::back, onSubmitReview = { text ->
+                                    openWriting = { transcript, dialogue ->
+                                        reminderDialogue = dialogue
+                                        chatDraft = transcript.orEmpty()
+                                        open("Chat")
+                                    },
+                                    onCancel = ::back, onSubmitReview = { text, dialogue ->
+                                        reminderDialogue = dialogue
                                         if (!prepareDraft(text)) {
                                             val result = chatController.send(text)
                                             chatDraft = if (result == network.orion.core.orchestrator.chat.OrionChatAdmission.Accepted) "" else text

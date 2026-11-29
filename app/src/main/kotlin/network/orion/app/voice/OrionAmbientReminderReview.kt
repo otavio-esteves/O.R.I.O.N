@@ -15,12 +15,12 @@ internal class OrionAmbientReminderReview(private val clock: WallClock) {
     private var lastCommitment: OrionAmbientCommitment? = null
 
     @Synchronized fun offer(commitment: OrionAmbientCommitment, capturedAt: Instant, id: UUID, trace: UUID): Boolean {
-        if (commitment.startsAt <= clock.wallNow()) return false
+        if (commitment.interactiveReminderAt(capturedAt) <= clock.wallNow()) return false
         if (lastCapture?.let { capturedAt <= it } == true) return false
         lastCapture = capturedAt
         if (commitment != lastCommitment) {
             lastCommitment = commitment
-            mutableDraft.value = commitment.prepareReview(id, trace)
+            mutableDraft.value = commitment.prepareReview(id, trace, capturedAt)
         }
         return true
     }

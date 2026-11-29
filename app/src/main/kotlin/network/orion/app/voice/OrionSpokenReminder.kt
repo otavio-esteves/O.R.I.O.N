@@ -1,7 +1,10 @@
 package network.orion.app.voice
 
 import java.time.Instant
+import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
 import network.orion.core.commands.reminders.CreateReminder
@@ -14,15 +17,22 @@ import network.orion.core.orchestrator.reminders.ReminderGateway
 internal data class OrionSpokenReminder private constructor(
     val title: String,
     val afterMinutes: Long?,
-    private val commitment: OrionAmbientCommitment? = null,
-) {
+    val civilTime: ZonedDateTime? = null,
+) : OrionReminderTurn {
     override fun toString() = "OrionSpokenReminder(<redacted>)"
 
+    val reviewMessage: String get() {
+        val whenDue = civilTime?.let(REVIEW_TIME::format)
+            ?: if (afterMinutes == 1L) "daqui a 1 minuto" else "daqui a $afterMinutes minutos"
+        return "Revise o lembrete “$title” para $whenDue."
+    }
+
     fun prepare(gateway: ReminderGateway, id: UUID, trace: UUID): CreateReminder? =
-        commitment?.let { CreateReminder(id, title, it.startsAt, it.zone, id, trace) }
+        civilTime?.let { CreateReminder(id, title, it.toInstant(), it.zone, id, trace) }
             ?: afterMinutes?.let { gateway.prepareCreate(id, title, it, id, trace) }
 
     companion object {
+        private val REVIEW_TIME = DateTimeFormatter.ofPattern("dd/MM 'às' HH:mm")
         private val request = Regex(
             "(?:me lembr[ea] de|lembre-me de|cri(?:e|ar) (?:um )?lembrete (?:para|de)) +" +
                 "(.+?) +em +([0-9]{1,6}|[\\p{L} ]{1,18}?) +(minutos?|horas?)[.!?]?",
@@ -46,9 +56,28 @@ internal data class OrionSpokenReminder private constructor(
             return if (minutes in 1..525_600) OrionSpokenReminder(title, minutes) else null
         }
 
-        fun parseForReview(text: String, capturedAt: Instant, zone: ZoneId): OrionSpokenReminder? =
-            parse(text) ?: OrionAmbientCommitment.parseForReview(text, capturedAt, zone)?.let {
-                OrionSpokenReminder(it.kind.label, null, it)
-            }
+        fun forCommitment(commitment: OrionAmbientCommitment, now: Instant) = OrionSpokenReminder(
+            commitment.interactiveReminderTitle(now), null, commitment.interactiveReminderAt(now).atZone(commitment.zone),
+        )
+
+        fun parseDated(phrase: String, now: Instant, zone: ZoneId): OrionSpokenReminder? {
+            val match = datedReminder.matchEntire(phrase) ?: return null
+            val (rawTitle, day, hourText, afterH, afterColon) = match.destructured
+            val title = rawTitle.trim()
+            if (title.isEmpty() || title.toByteArray().size > OrionCreateReminderPreparer.MAX_TITLE_UTF8_BYTES) return null
+            val hour = hourText.toInt()
+            val minute = (afterH + afterColon).ifEmpty { "0" }.toInt()
+            if (hour !in 0..23 || minute !in 0..59) return null
+            val date = now.atZone(zone).toLocalDate().plusDays(if (day.equals("hoje", true)) 0 else 1)
+            val local = date.atTime(LocalTime.of(hour, minute))
+            val offset = zone.rules.getValidOffsets(local).singleOrNull() ?: return null
+            val whenDue = ZonedDateTime.ofStrict(local, offset, zone)
+            return if (whenDue.toInstant() > now) OrionSpokenReminder(title, null, whenDue) else null
+        }
     }
 }
+
+private val datedReminder = Regex(
+    """(?:me lembr[ae] de|lembre-me de|crie (?:um )?lembrete para) (.+?) (hoje|amanh[ãa]) [àa]s (\d{1,2})(?:h(\d{2})?|:(\d{2})| horas?)?[.!]?""",
+    RegexOption.IGNORE_CASE,
+)

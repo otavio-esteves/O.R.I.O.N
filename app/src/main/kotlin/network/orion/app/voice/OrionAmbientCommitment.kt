@@ -1,99 +1,93 @@
 package network.orion.app.voice
 
-import java.text.Normalizer
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
-import java.util.Locale
 import java.util.UUID
 import network.orion.core.commands.reminders.CreateReminder
 
-/** Closed grammar for commitments and user-reviewed reminder proposals. */
+internal sealed interface OrionCommitmentInterpretation {
+    data class Ready(val commitment: OrionAmbientCommitment) : OrionCommitmentInterpretation
+    data object Unrecognized : OrionCommitmentInterpretation
+
+    class NeedsTime(
+        val question: String,
+        private val kind: OrionAmbientCommitment.Kind,
+        private val title: String,
+        private val date: LocalDate,
+        private val zone: ZoneId,
+        private val capturedAt: Instant,
+        private val explicitRequest: Boolean,
+        private val afterWork: Boolean,
+    ) : OrionCommitmentInterpretation {
+        fun resolve(answer: String, answeredAt: Instant): OrionAmbientCommitment? {
+            if (answeredAt < capturedAt) return null
+            val time = OrionCommitmentGrammar.parseAnswer(answer, afterWork) ?: return null
+            return OrionAmbientCommitment.at(kind, title, date, time, zone, answeredAt, explicitRequest)
+        }
+
+        override fun toString() = "NeedsTime(<redacted>)"
+    }
+}
+
+/** A civil commitment in MAIN. Interpreting it only produces input for review. */
 internal data class OrionAmbientCommitment(
     val kind: Kind,
     val startsAt: Instant,
     val zone: ZoneId,
+    val title: String = kind.label,
+    private val explicitRequest: Boolean = false,
 ) {
-    enum class Kind(val label: String, val spokenArticle: String) {
+    enum class Kind(val label: String, val spokenArticle: String, val advanceNotice: Boolean = true) {
         MEETING("Reunião", "da reunião"),
         APPOINTMENT("Compromisso", "do compromisso"),
         CONSULTATION("Consulta", "da consulta"),
+        GROCERIES("Ir ao mercado", "de ir ao mercado", advanceNotice = false),
+        PHARMACY("Passar na farmácia", "de passar na farmácia", advanceNotice = false),
+        SCHOOL_PICKUP("Buscar na escola", "da saída da escola", advanceNotice = false),
     }
 
-    val noticeAt: Instant get() = startsAt.minus(Duration.ofHours(1))
+    val noticeAt: Instant get() = if (kind.advanceNotice && !explicitRequest) startsAt.minus(Duration.ofHours(1)) else startsAt
     private val localTime: LocalTime get() = startsAt.atZone(zone).toLocalTime()
     private val displayTime: String get() = if (localTime.minute == 0) "${localTime.hour}h"
         else "${localTime.hour}h${localTime.minute.toString().padStart(2, '0')}"
     val spokenNotice: String get() = "Senhor, não se esqueça ${kind.spokenArticle} às $displayTime."
     val inferredTitle: String get() = "${kind.label} às $displayTime · Compromisso inferido"
 
-    fun prepareReview(observationId: UUID, trace: UUID): CreateReminder {
+    fun interactiveReminderAt(now: Instant): Instant = if (noticeAt > now) noticeAt else startsAt
+
+    fun interactiveReminderTitle(now: Instant): String =
+        if (interactiveReminderAt(now) < startsAt) "$title às $displayTime" else title
+
+    fun prepareReview(observationId: UUID, trace: UUID, capturedAt: Instant): CreateReminder {
         val id = UUID.nameUUIDFromBytes("orion_transcript_reminder/$observationId".toByteArray())
-        return CreateReminder(id, kind.label, startsAt, zone, id, trace)
+        return CreateReminder(id, interactiveReminderTitle(capturedAt), interactiveReminderAt(capturedAt), zone, id, trace)
     }
 
     override fun toString() = "OrionAmbientCommitment(<redacted>)"
 
     companion object {
-        private val statementStart = "(?:(?:putz|nossa|caramba)[,!] +)?"
-        private val statementEnd = " +(?:(?:uma|um) +)?" +
-            "(reuniao|compromisso|consulta)(?: +(hoje|amanha))? +(?:(as|ao) +)?([^.!?]+)[.!]?"
-        private val statement = Regex(statementStart + "(?:eu +)?tenho" + statementEnd)
-        private val reviewStatement = Regex(statementStart + "(?:(?:eu +)?tenho|tem)" + statementEnd)
-        private val noon = Regex("meio[- ]dia")
-        private val digitalTime = Regex("([0-9]{1,2})(?:h([0-9]{2})?|:([0-9]{2})| horas?)")
-        private val bareHour = Regex("[0-9]{1,2}")
-        private val spokenHours = listOf(
-            "zero", "uma", "duas", "tres", "quatro", "cinco", "seis", "sete", "oito", "nove",
-            "dez", "onze", "doze", "treze", "catorze", "quinze", "dezesseis", "dezessete",
-            "dezoito", "dezenove", "vinte", "vinte e uma", "vinte e duas", "vinte e tres",
-        )
-        private val marks = Regex("\\p{M}+")
-        private val spaces = Regex(" +")
-
         fun parse(text: String, capturedAt: Instant, zone: ZoneId): OrionAmbientCommitment? =
-            parseStatement(text, capturedAt, zone, forReview = false)?.takeIf { it.noticeAt > capturedAt }
+            (OrionCommitmentGrammar.interpret(text, capturedAt, zone, OrionCommitmentGrammar.Source.ATTRIBUTED)
+                as? OrionCommitmentInterpretation.Ready)?.commitment?.takeIf { it.noticeAt > capturedAt }
 
         fun parseForReview(text: String, capturedAt: Instant, zone: ZoneId): OrionAmbientCommitment? =
-            parseStatement(text, capturedAt, zone, forReview = true)?.takeIf { it.startsAt > capturedAt }
+            (OrionCommitmentGrammar.interpret(text, capturedAt, zone, OrionCommitmentGrammar.Source.OBSERVATION)
+                as? OrionCommitmentInterpretation.Ready)?.commitment
 
-        private fun parseStatement(text: String, capturedAt: Instant, zone: ZoneId, forReview: Boolean): OrionAmbientCommitment? {
-            if (text.length !in 1..240 || text.any(Char::isISOControl)) return null
-            val normalized = Normalizer.normalize(text.lowercase(Locale.ROOT), Normalizer.Form.NFD)
-                .replace(marks, "").trim().replace(spaces, " ")
-            val grammar = if (forReview) reviewStatement else statement
-            val match = grammar.matchEntire(normalized) ?: return null
-            val (noun, day, preposition, time) = match.destructured
-            if (day.isEmpty() && !forReview) return null
-            val kind = when (noun) {
-                "reuniao" -> Kind.MEETING
-                "compromisso" -> Kind.APPOINTMENT
-                "consulta" -> Kind.CONSULTATION
-                else -> return null
-            }
-            val hour = parseTime(time.trim(), preposition, forReview) ?: return null
-            val capturedDay = capturedAt.atZone(zone).toLocalDate()
-            val date = if (day == "amanha") capturedDay.plusDays(1) else capturedDay
-            val local = date.atTime(hour)
+        /** workEndsAt, when supplied, must apply to the civil date of this request. */
+        fun interpretForReview(text: String, capturedAt: Instant, zone: ZoneId, workEndsAt: LocalTime? = null) =
+            OrionCommitmentGrammar.interpret(text, capturedAt, zone, OrionCommitmentGrammar.Source.INTERACTIVE, workEndsAt)
+
+        internal fun at(kind: Kind, title: String, date: LocalDate, time: LocalTime, zone: ZoneId, now: Instant,
+            explicitRequest: Boolean): OrionAmbientCommitment? {
+            if (time.second != 0 || time.nano != 0) return null
+            val local = date.atTime(time)
             val offset = zone.rules.getValidOffsets(local).singleOrNull() ?: return null
-            return OrionAmbientCommitment(kind, local.toInstant(offset), zone)
-        }
-
-        private fun parseTime(text: String, preposition: String, forReview: Boolean): LocalTime? {
-            if (noon.matches(text)) return LocalTime.NOON
-            if (preposition != "as") return null
-            val digital = digitalTime.matchEntire(text)
-            if (digital != null) {
-                val (hour, afterH, afterColon) = digital.destructured
-                val minute = (afterH + afterColon).ifEmpty { "0" }.toInt()
-                return hour.toInt().takeIf { it in 0..23 && minute in 0..59 }?.let { LocalTime.of(it, minute) }
-            }
-            if (forReview && bareHour.matches(text))
-                return text.toInt().takeIf { it in 0..23 }?.let { LocalTime.of(it, 0) }
-            if (!forReview && !text.endsWith(" horas")) return null
-            val hour = spokenHours.indexOf(text.removeSuffix(" horas"))
-            return hour.takeIf { it >= 0 }?.let { LocalTime.of(it, 0) }
+            val whenDue = local.toInstant(offset)
+            return if (whenDue > now) OrionAmbientCommitment(kind, whenDue, zone, title, explicitRequest) else null
         }
     }
 }

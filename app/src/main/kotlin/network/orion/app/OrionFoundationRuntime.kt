@@ -9,6 +9,7 @@ import android.os.Process
 import java.util.concurrent.TimeUnit
 import network.orion.data.memory.OrionMemoryIndexProgress
 import network.orion.app.scheduling.*
+import network.orion.app.reminderdelivery.AndroidOrionReminderSpeaker
 import network.orion.app.reminderdelivery.OrionReminderDeliveryPipeline
 import network.orion.scheduler.alarms.*
 import network.orion.scheduler.workers.OrionMaintenanceScheduler
@@ -624,6 +625,7 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
                 val delivery = OrionReminderDeliveryPipeline(db, OrionFieldEncryption(keys), clock, taskStartupBarrier,
                     { health.value.core.readiness }, { taskStorageReady }, OrionProcessRole.MAIN,
                     { presenceEvidence() == OrionPolicyEvidence.SATISFIED }, reminderPoster,
+                    speaker = AndroidOrionReminderSpeaker(app),
                     onAuthorized = { id -> launchCoreMaintenance { reconcileAuthorizedReminder(id) } })
                 reminderDelivery = delivery
                 val scheduler = OrionSchedulingCoordinator(db, OrionFieldEncryption(keys), clock, taskStartupBarrier,
@@ -658,7 +660,8 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
                     if (reconciled.complete) break
                 }
                 reconciled = OrionReconciliationResult(reconciled.complete, allHealthy)
-                states[stage] = if (reconciled.complete && reconciled.healthy) OrionHealthStatus.HEALTHY else OrionHealthStatus.DEGRADED
+                states[stage] = if (reconciled.complete && reconciled.healthy && !reminderAudioDegraded(db))
+                    OrionHealthStatus.HEALTHY else OrionHealthStatus.DEGRADED
                 stage = OrionSubsystem.SCHEDULER
                 check((app as OrionApplication).initializeMainSchedulerIfUnlocked())
                 val workers = OrionMaintenanceScheduler(app, OrionMaintenanceWorker::class.java)
@@ -861,7 +864,8 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
                 OrionSubsystem.PERMISSIONS to if (notificationPermissionEvidence() != OrionPolicyEvidence.SATISFIED ||
                     app.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true)
                     OrionHealthStatus.DEGRADED else OrionHealthStatus.HEALTHY,
-                OrionSubsystem.REMINDERS to if (reconciled.healthy && delivered.healthy) OrionHealthStatus.HEALTHY else OrionHealthStatus.DEGRADED,
+                OrionSubsystem.REMINDERS to if (reconciled.healthy && delivered.healthy && !reminderAudioDegraded(db))
+                    OrionHealthStatus.HEALTHY else OrionHealthStatus.DEGRADED,
                 OrionSubsystem.SCHEDULER to if (reconciled.healthy && reconciled.complete && delivered.healthy) OrionHealthStatus.HEALTHY else OrionHealthStatus.DEGRADED))
             // Retry only unfinished internal batches. Denied permission/UNKNOWN remain observable,
             // and await a later capability event/heartbeat instead of creating a tight retry loop.
@@ -880,13 +884,22 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
         }
     }
 
+    private fun reminderAudioDegraded(db: OrionDatabase): Boolean {
+        val now = clock.wallNow()
+        return db.events().latestReminderAudioOutcome(now.minus(java.time.Duration.ofDays(1)).toEpochMilli(), now.toEpochMilli()) ==
+            network.orion.data.database.OrionEventDao.REMINDER_SPEECH_FALLBACK
+    }
+
     internal suspend fun schedulingDiagnostics(): OrionSchedulingDiagnostics? = withContext(Dispatchers.IO) { mutex.withLock {
         val scheduler = scheduling ?: return@withLock null
+        val now = clock.wallNow()
         OrionSchedulingDiagnostics(scheduler.count("orion_reminders", "status = 'PENDING'"),
             scheduler.count("orion_reminders", "precision = 'APPROXIMATE' AND status = 'PENDING'"),
             scheduler.count("orion_domain_event_outbox", "status = 'DEAD_LETTER'"), alarmBackend.availability().name,
             heartbeatRegistered, app.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true,
-            forceStopSignal, preferences?.read()?.lastForceStopDetectedAtMillis?.let(Instant::ofEpochMilli), lastExitReason, lastExitKind)
+            forceStopSignal, preferences?.read()?.lastForceStopDetectedAtMillis?.let(Instant::ofEpochMilli), lastExitReason, lastExitKind,
+            speechFallbacksLastDay = database?.events()?.reminderSpeechFallbacks(now.minus(java.time.Duration.ofDays(1)).toEpochMilli(),
+                now.toEpochMilli()) ?: 0)
     } }
 
     private suspend fun sampleForceStop(config: OrionPreferencesStore) {

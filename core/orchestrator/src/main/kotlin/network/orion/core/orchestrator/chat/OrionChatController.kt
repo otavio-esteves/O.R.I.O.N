@@ -110,6 +110,15 @@ class OrionChatController(private val scope: CoroutineScope, private val tasks: 
         launchOperation { dispatch(route, input) }
         return OrionChatAdmission.Accepted
     }
+    fun showLocalReply(userText: String, reply: String): Boolean {
+        if (closed || state.value.busy || OrionChatInputPolicy.validate(userText) != null ||
+            OrionChatInputPolicy.validate(reply) != null) return false
+        retryInput = null
+        status(cortex = "Sob demanda")
+        append(true, userText)
+        append(false, reply)
+        return true
+    }
     fun archiveCurrent(): ArchiveConversation? {
         val current = state.value
         if (closed || current.busy) return null

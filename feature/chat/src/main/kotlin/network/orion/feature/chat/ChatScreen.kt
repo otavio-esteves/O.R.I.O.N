@@ -90,6 +90,9 @@ fun ChatScreen(
     fun send() {
         if (oversizedEditRejected) return
         if (!state.busy && OrionChatInputPolicy.validate(input) == null && onPrepareDraft(input)) {
+            revealResult = true
+            editorVersion++
+            inputError = null
             input = ""
             onDraftChanged("")
             focus.clearFocus()

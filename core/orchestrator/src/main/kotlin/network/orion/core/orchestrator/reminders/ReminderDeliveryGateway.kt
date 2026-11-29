@@ -5,7 +5,7 @@ import java.util.UUID
 import java.time.LocalDateTime
 import network.orion.core.model.OrionReminderRecurrenceRule
 
-/** Exact one-shot generic alert. This selected preview is not an authorization credential. */
+/** Exact one-shot alert for user review. Spoken alerts include the words presented for confirmation. */
 data class ReminderDeliveryPreview(
     val reminderId: UUID,
     val reminderVersion: Long,
@@ -15,6 +15,7 @@ data class ReminderDeliveryPreview(
     val actionVersion: Long,
     val confirmationFingerprint: String,
     val policyVersion: String,
+    val spokenText: String? = null,
 ) {
     override fun toString() = "ReminderDeliveryPreview(<redacted>)"
 }
@@ -30,6 +31,8 @@ sealed interface ReminderDeliveryPreparation {
 interface ReminderDeliveryGateway {
     suspend fun processPending() = Unit
     suspend fun prepare(reminderId: UUID, expectedVersion: Long): ReminderDeliveryPreparation
+    suspend fun prepareSpoken(reminderId: UUID, expectedVersion: Long): ReminderDeliveryPreparation =
+        ReminderDeliveryPreparation.Blocked(ReminderDeliveryOutcome.UNAVAILABLE)
     suspend fun confirm(preview: ReminderDeliveryPreview): ReminderDeliveryOutcome
     suspend fun prepareSeries(reminderId: UUID, expectedVersion: Long, rule: OrionReminderRecurrenceRule): ReminderSeriesPreparation =
         ReminderSeriesPreparation.Blocked(ReminderDeliveryOutcome.UNAVAILABLE)

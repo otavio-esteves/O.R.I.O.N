@@ -7,6 +7,7 @@ SELECTED = {
     'network.orion.app.chat.OrionChatScreenTest': {
         'actualChatFastPathsAndDurableExactConfirmationWorkWithoutCortex',
         'rejectedTaskDraftRemainsEditableAndCanBeCorrected',
+        'afterWorkErrandAsksForTheTimeAndOpensSpokenAlertSetupForTheConfirmedReminder',
     },
     'network.orion.app.chat.OrionChatInputScreenTest': {
         'anExampleFillsAnEditableDraftAndWaitsForSend',
@@ -122,6 +123,50 @@ F8_SELECTED = {
 
 
 F9_SELECTED = {
+    'network.orion.app.voice.OrionEverydayReminderLatencyTest': {
+        'measuresFinalTextToLocalDraftAndClarification',
+    },
+    'network.orion.app.reminderdelivery.OrionReminderSpeechTicketTest': {
+        'expiredOrRevokedPermitCannotReleaseTextEvenToALateService',
+        'ambiguousInvocationRemainsUnknownAndCannotBeClaimedTwice',
+        'requiresCompletedPlaybackToReportSuccess',
+    },
+    'network.orion.app.reminderdelivery.OrionReminderDeliveryPipelineTest': {
+        'confirmedMeetingAndErrandAreSpokenOnceAtTheirTime',
+        'unavailableAudioQuietHoursAndLateArrivalFallBackToText',
+        'attributedMeetingSpeaksAtSixExactlyOnceWhileGrantIsCurrent',
+        'productionDefaultWithoutQualifiedProviderCannotSpeakAttributedFixture',
+        'fullOutboxLeavesSpokenActionUnclaimedUntilBothEventsCanCommit',
+        'revocationAfterClaimBlocksBothAmbientSpeechAndFallback',
+        'ambiguousSpeechNeverPostsFallbackOrInvokesAgain',
+        'oldReminderCreationAloneNeverAuthorizesNotification',
+        'explicitConfirmedOneShotFiresOnceWithoutUserPresenceAndCommitsFactAtomically',
+        'committedDeliveryRemainsVisibleAfterActualActionRetentionAndDatabaseReopen',
+        'retentionKeepsUncertainDeliveryAndNeverCreatesSuccessfulHistoryOrReplay',
+        'revokedPermissionAndStartupBarrierNeverMarkReminderDelivered',
+        'uncertainInvocationNeverRepeatsAndDoesNotBecomeFired',
+        'adapterProvenNotInvokedFailsWithoutFiringOrAutomaticRetry',
+        'unexpectedAdapterOwnershipResultIsUncertainAndNeverResent',
+        'alteredPreviewAndExpiredConsentCannotExecute',
+        'structuralFactAcknowledgementSurvivesClockAndPermissionChangesWithoutGrantingInvocation',
+        'changedGenerationInsideSlowPlatformPreparationInvalidatesPermit',
+        'generationRevokedDuringCapabilitySamplingCannotReachNotificationInvocation',
+        'eventInsertFailureAfterPlatformProofRollsBackSuccessAndBecomesUnknown',
+        'finiteBatchRecordsIndependentOriginalReceiptsAndAdvancesOnlyAfterEachProvenDelivery',
+        'unconfirmedFiniteManifestNeverEnablesAnyOccurrence',
+        'changingOneDisclosedOccurrenceInvalidatesTheEntireBatchConfirmation',
+        'unknownOccurrencePausesSeriesAndCancellationPreservesUnknownWhileRevokingFutureChildren',
+        'interruptedBatchConfirmationRollsBackAllChildrenThenReplaysOriginalReceiptsAtomically',
+        'seriesRevokedDuringPlatformPreparationCannotInvokeAlreadyClaimedChild',
+        'clockJumpAfterProvenInvocationRevokesExpiredFutureChildrenWithoutLosingCurrentSuccess',
+        'replacingDailyWithWeeklyThenDailyCancelsOnlyOldDraftsAndStillAllowsFreshExactApproval',
+        'boundedExpiryCancelsAbandonedDraftsAndOverdueConfirmedActionsButPreservesUnknownAndFutureConsent',
+        'identicalPersistedProposalReplayKeepsNonceAndDeduplicatesWithoutNewChildren',
+        'thousandDraftQuotaRejectsNewProposalWithoutGrantingAuthorityOrAffectingOtherDrafts',
+    },
+    'network.orion.app.voice.OrionAmbientReminderPreparationTest': {
+        'attributedObservationPreparesOneEncryptedAppointmentAndOneBoundAction',
+    },
     'network.orion.app.voice.OrionCoreGatewayServiceTest': {
         'privateMainGatewayNegotiatesAndReportsReadiness',
         'callbackStreamsOneTerminalResponseForAnAcceptedRequest',
@@ -141,7 +186,7 @@ F9_SELECTED = {
         'startsAnotherTurnAfterTheReplyAndStopsOnSilence',
         'neverRearmsAfterFocusLossOrAStoppedTurn',
         'singleTurnAndReminderReviewDoNotRearm',
-        'finalRequestPublishesAReminderForReviewAfterTheBarrierOpens',
+        'finalRequestsWaitForRecoveryAndClarifyTheGroceryTimeAcrossVoiceTurns',
     },
     'network.orion.app.voice.OrionVoiceTaskAdmissionTest': {
         'finalVoiceRequestPreparesButDoesNotExecuteTask',
@@ -176,6 +221,12 @@ F12_SELECTED = {
         'revocationSurvivesBothCapacityLimitsAndSupersedesQueuedOptIn',
         'rankingPreferenceReordersEligibleMemoriesAndInvalidatesOldCursor',
         'settingsExposeAnIndependentReversibleOptIn',
+    },
+}
+
+SPOKEN_SELECTED = {
+    'network.orion.app.reminderdelivery.OrionSpokenAlarmPlaybackTest': {
+        'androidAlarmReadsTheAuthorizedErrandWithTheActivityClosed',
     },
 }
 

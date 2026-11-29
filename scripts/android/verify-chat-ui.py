@@ -9,12 +9,12 @@ import sys
 
 from android_apk_pair import APK_NAMES, QUALIFICATION_APK_NAMES, SECURITY_APK_NAMES, RunnerFailure, verify_artifacts
 from chat_ui_protocol import (
-    F8_SELECTED, F9_SELECTED, F10_SELECTED, F11_SELECTED, F12_SELECTED, Result, SECURITY_SELECTED, SELECTED,
+    F8_SELECTED, F9_SELECTED, F10_SELECTED, F11_SELECTED, F12_SELECTED, Result, SECURITY_SELECTED, SELECTED, SPOKEN_SELECTED,
     junit_report, parse_instrumentation, test_identities,
 )
 
 SUITES = {'chat': SELECTED, 'f8': F8_SELECTED, 'f9': F9_SELECTED,
-          'f10': F10_SELECTED, 'f11': F11_SELECTED, 'f12': F12_SELECTED, 'security': SECURITY_SELECTED}
+          'f10': F10_SELECTED, 'f11': F11_SELECTED, 'f12': F12_SELECTED, 'security': SECURITY_SELECTED, 'spoken': SPOKEN_SELECTED}
 
 
 def run(adb_path, serial, avd_name, apk_dir, report_dir, suite="chat", qualification_release=False):
@@ -78,9 +78,13 @@ def run(adb_path, serial, avd_name, apk_dir, report_dir, suite="chat", qualifica
             proof = adb('shell', 'sha256sum', location.removeprefix('package:')).split()
             if len(proof) != 2 or proof[0] != hashes[filename]:
                 raise RunnerFailure('INSTALLED_HASH_MISMATCH')
-        if suite in {"f8", "f12"}:
+        if suite in {"f8", "f12", "spoken"}:
             adb('shell', 'pm', 'grant', app_package, 'android.permission.POST_NOTIFICATIONS')
-        response = subprocess.run([str(adb_path), '-s', serial, 'shell', 'am', 'instrument', '-w', '-r',
+        extra = []
+        if suite == "spoken":
+            adb('shell', 'appops', 'set', app_package, 'SCHEDULE_EXACT_ALARM', 'allow')
+            extra = ['-e', 'orion_speech_playback', 'offline']
+        response = subprocess.run([str(adb_path), '-s', serial, 'shell', 'am', 'instrument', '-w', '-r', *extra,
             '-e', 'class', ','.join(selected), f'{test_package}/androidx.test.runner.AndroidJUnitRunner'],
             capture_output=True, text=True, timeout=300)
         result = parse_instrumentation(response.stdout + '\n' + response.stderr, response.returncode, expected)

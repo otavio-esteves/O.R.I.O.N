@@ -68,7 +68,7 @@ class FoundationNavigationTest {
         compose.openOrionDestination("Lembretes")
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Criar lembrete"))
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Lembretes ficam salvos", substring = true))
-        compose.onNodeWithText("Lembretes ficam salvos. Ative e confirme um alerta único para receber uma notificação.").assertExists()
+        compose.onNodeWithText("Lembretes ficam salvos. Abra um lembrete para autorizar um aviso falado ou uma notificação.").assertExists()
         compose.activityRule.scenario.recreate()
         compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Criar lembrete"))
     }

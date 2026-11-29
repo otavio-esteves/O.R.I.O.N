@@ -238,10 +238,15 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
         deliveryPreview?.let { preview -> item {
             OutlinedCard(Modifier.fillMaxWidth().testTag("orion_reminder_delivery_confirmation")) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Ativar um alerta para este lembrete?")
+                    Text(if (preview.spokenText == null) "Ativar um alerta para este lembrete?" else "Autorizar o aviso em voz alta?")
                     Text(deliveryTitle ?: "Lembrete selecionado")
                     Text("Horário: ${preview.scheduledAt}")
-                    Text("A notificação mostrará: Você tem um lembrete.")
+                    if (preview.spokenText != null) {
+                        Text("O Orion poderá falar mesmo com a tela bloqueada.")
+                        Text("“${preview.spokenText}”")
+                        Text("Das 22h às 8h, com atraso de 15 minutos ou mais, ou se o áudio estiver indisponível, " +
+                            "você receberá a notificação “Você tem um lembrete.”")
+                    } else Text("A notificação mostrará: Você tem um lembrete.")
                     Text("Solicitar horário exato quando permitido; caso contrário, usar entrega aproximada. " +
                         "Após interrupção, este único alerta pode chegar até 24 horas depois. Adiar exige nova ativação.")
                     Button(enabled = !busy, onClick = { run {
@@ -325,6 +330,12 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
                                 else -> message = "Não foi possível preparar o alerta. Verifique as notificações e atualize o lembrete."
                             }
                         } }) { Text("Ativar alerta único") }
+                        TextButton(enabled = !busy, onClick = { run {
+                            when (val prepared = deliveryGateway.prepareSpoken(reminder.reminderId, reminder.version)) {
+                                is ReminderDeliveryPreparation.Ready -> { deliveryPreview = prepared.preview; deliveryTitle = reminder.title; seriesPreview = null }
+                                else -> message = "Não foi possível preparar o aviso falado. Verifique as notificações e atualize o lembrete."
+                            }
+                        } }) { Text("Ativar aviso falado") }
                         for ((frequency, count, label) in listOf(
                             Triple(network.orion.core.model.OrionReminderRecurrenceFrequency.DAILY, 7, "Repetir diariamente: 7 alertas"),
                             Triple(network.orion.core.model.OrionReminderRecurrenceFrequency.WEEKLY, 4, "Repetir semanalmente: 4 alertas"))) {

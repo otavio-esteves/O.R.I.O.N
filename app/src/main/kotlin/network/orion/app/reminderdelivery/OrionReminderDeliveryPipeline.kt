@@ -2,6 +2,7 @@ package network.orion.app.reminderdelivery
 
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -15,6 +16,8 @@ import network.orion.core.model.Sensitivity
 import network.orion.core.orchestrator.notifications.NotificationAvailability
 import network.orion.core.orchestrator.reminders.*
 import network.orion.core.security.OrionFieldEncryption
+import network.orion.core.skills.metadata.reminders.OrionSpokenReminderDescriptor
+import network.orion.data.reminders.OrionReminderQuery
 import network.orion.core.skills.metadata.reminders.OrionDeliverReminderDescriptor
 import network.orion.core.time.OrionClock
 import network.orion.data.actions.*
@@ -32,6 +35,10 @@ internal class OrionReminderDeliveryPipeline(
     role: OrionProcessRole,
     presence: () -> Boolean,
     private val poster: OrionNotificationPoster,
+    speaker: OrionReminderSpeaker? = null,
+    currentZone: () -> ZoneId = ZoneId::systemDefault,
+    // Only a qualified MAIN gate can attest both current permission and the exact attributed grant revision.
+    qualifiedAmbientGrant: OrionQualifiedAmbientGrant? = null,
     private val onAuthorized: (UUID) -> Unit = {},
 ) {
     val actions = OrionActionStore(db, encryption, clock)
@@ -39,7 +46,13 @@ internal class OrionReminderDeliveryPipeline(
     private val owner = OrionReminderDeliveryAdmissions(role, barrier, presence) { available() && storageAvailable() }
     private val series = OrionReminderSeriesPipeline(db, encryption, clock, barrier, owner, actions, readiness, storageAvailable, onAuthorized)
     val seriesIngress get() = series.ingress
-    private val runner = OrionReminderDeliveryRunner(db, actions, clock, barrier, poster)
+    private val reminders = OrionReminderQuery(db, encryption, clock)
+    private fun speechFor(id: UUID): String? {
+        val row = reminders.find(id) ?: return null
+        val title = row.title ?: return null
+        return OrionReminderDeliveryPolicy.spokenText(title, row.scheduledAt, ZoneId.of(row.zoneId))
+    }
+    private val runner = OrionReminderDeliveryRunner(db, actions, clock, barrier, poster, speaker, currentZone, qualifiedAmbientGrant)
     private var processingId: UUID? = null
     private val store = OrionDurableIngressStore(db, encryption, clock, barrier, LocalIngressConsumer { payload ->
         processingId = payload.ingressId
@@ -54,7 +67,12 @@ internal class OrionReminderDeliveryPipeline(
             catch (_: IllegalArgumentException) { return@LocalIngressConsumer LocalIngressDisposition.REJECTED }
             catch (_: java.io.IOException) { return@LocalIngressConsumer LocalIngressDisposition.REJECTED }
             finally { bytes.fill(0) }
-        if (wire.confirm) confirmLocal(wire) else prepareLocal(wire.preview)
+        // The encrypted ingress carries only references and the receipt. Rebuild the exact phrase from Room.
+        val restored = if (wire.preview.policyVersion == OrionSpokenReminderDescriptor.POLICY_VERSION) {
+            val text = speechFor(wire.preview.reminderId) ?: throw DeliveryRejected()
+            wire.copy(preview = wire.preview.copy(spokenText = text))
+        } else wire
+        if (restored.confirm) confirmLocal(restored) else prepareLocal(restored.preview)
         LocalIngressDisposition.CONSUMED
     }, consumerScope = OrionReminderDeliveryWire.SCOPE)
     private val queue = object : DurableIngressQueue {
@@ -94,7 +112,9 @@ internal class OrionReminderDeliveryPipeline(
         override suspend fun prepareSeries(reminderId: UUID, expectedVersion: Long,
             rule: network.orion.core.model.OrionReminderRecurrenceRule) = seriesDelegate.prepareSeries(reminderId, expectedVersion, rule)
         override suspend fun confirmSeries(preview: ReminderSeriesPreview) = seriesDelegate.confirmSeries(preview)
-        override suspend fun prepare(reminderId: UUID, expectedVersion: Long): ReminderDeliveryPreparation {
+        override suspend fun prepare(reminderId: UUID, expectedVersion: Long) = prepareOne(reminderId, expectedVersion, false)
+        override suspend fun prepareSpoken(reminderId: UUID, expectedVersion: Long) = prepareOne(reminderId, expectedVersion, true)
+        private suspend fun prepareOne(reminderId: UUID, expectedVersion: Long, spoken: Boolean): ReminderDeliveryPreparation {
             val admission = channel.capture() ?: return blocked(ReminderDeliveryOutcome.UNAVAILABLE)
             return withContext(Dispatchers.IO) {
                 if (!admission.valid()) return@withContext blocked(ReminderDeliveryOutcome.UNAVAILABLE)
@@ -108,8 +128,9 @@ internal class OrionReminderDeliveryPipeline(
                     return@withContext blocked(ReminderDeliveryOutcome.REJECTED)
                 val generation = row.fireGeneration + 1
                 val id = UUID.randomUUID() // New proposal gesture; this ID remains stable through its queued replay.
+                val text = if (spoken) speechFor(reminderId) ?: return@withContext blocked(ReminderDeliveryOutcome.REJECTED) else null
                 val initial = ReminderDeliveryPreview(reminderId, row.version, generation, at, id, 0, "",
-                    OrionDeliverReminderDescriptor.POLICY_VERSION)
+                    if (spoken) OrionSpokenReminderDescriptor.POLICY_VERSION else OrionDeliverReminderDescriptor.POLICY_VERSION, text)
                 when (submit(OrionReminderDeliveryWire(false, initial), id)) {
                     ReminderDeliveryOutcome.REJECTED -> blocked(ReminderDeliveryOutcome.REJECTED)
                     ReminderDeliveryOutcome.UNAVAILABLE -> blocked(ReminderDeliveryOutcome.UNAVAILABLE)
@@ -158,8 +179,7 @@ internal class OrionReminderDeliveryPipeline(
     }
 
     private fun referenceBinding(actionId: UUID): Pair<UUID, Long>? {
-        val action = read(actionId) ?: return null
-        if (action.status != ActionStatus.CONFIRMED || action.request.skill != OrionDeliverReminderDescriptor.value.name) return null
+        // The runner authenticates the referenced action and validates its exact binding.
         return db.openHelper.readableDatabase.query(
             "SELECT reminderId, fireGeneration FROM orion_reminders WHERE deliveryActionId = ? AND status = 'PENDING' LIMIT 2",
             arrayOf(actionId.toString()),
@@ -193,14 +213,14 @@ internal class OrionReminderDeliveryPipeline(
         val row = db.reminders().find(preview.reminderId.toString()) ?: throw DeliveryRejected()
         if (row.status != ReminderStatus.PENDING || row.version != preview.reminderVersion || row.deliveryActionId != null ||
             row.fireGeneration == Long.MAX_VALUE || preview.generation != row.fireGeneration + 1 || row.scheduledAt != preview.scheduledAt.toEpochMilli() ||
-            preview.policyVersion != OrionDeliverReminderDescriptor.POLICY_VERSION) throw DeliveryRejected()
+            preview.policyVersion !in deliveryPolicies) throw DeliveryRejected()
         val now = clock.wallNow()
         if (!preview.scheduledAt.isAfter(now) || preview.scheduledAt.isAfter(now.plus(OrionReminderDeliveryPolicy.MAX_FUTURE))) throw DeliveryRejected()
         val request = OrionReminderDeliveryPolicy.normalized(preview)
         if (!OrionReminderDeliveryRetention(db, actions, clock).prepareProposal(preview.reminderId, setOf(preview.actionId)))
             throw DeliveryRejected()
         val retention = Duration.between(now, preview.scheduledAt).plusDays(90)
-        val policy = IdempotencyKeyPolicy("MAIN_UI", "reminder.deliver", retention, 1, OrionActionStore.IDEMPOTENCY_UNIQUE_CONSTRAINT)
+        val policy = IdempotencyKeyPolicy("MAIN_UI", request.skill, retention, 1, OrionActionStore.IDEMPOTENCY_UNIQUE_CONSTRAINT)
         val registration = actions.register(request, policy, preview.actionId.toString(), preview.reminderId, Sensitivity.SENSITIVE, true)
         if (registration.outcome !in setOf(ActionStoreOutcome.REGISTERED, ActionStoreOutcome.DEDUP)) {
             if (registration.outcome in setOf(ActionStoreOutcome.KEY_UNAVAILABLE, ActionStoreOutcome.KEY_INVALIDATED)) throw DeliveryUnavailable()
@@ -222,7 +242,7 @@ internal class OrionReminderDeliveryPipeline(
         val row = db.reminders().find(preview.reminderId.toString()) ?: throw DeliveryRejected()
         if (stored.status != ActionStatus.NEEDS_CONFIRMATION || stored.version != preview.actionVersion ||
             stored.request != OrionReminderDeliveryPolicy.normalized(preview) ||
-            preview.policyVersion != OrionDeliverReminderDescriptor.POLICY_VERSION ||
+            preview.policyVersion !in deliveryPolicies ||
             ActionConfirmationBinding(clock).prepare(stored.request).confirmationFingerprint != preview.confirmationFingerprint ||
             original.confirmationFingerprint != preview.confirmationFingerprint ||
             original.confirmationExpiresAt != OrionReminderDeliveryPolicy.expiresAt(preview.scheduledAt) ||
@@ -238,6 +258,7 @@ internal class OrionReminderDeliveryPipeline(
     private fun available() = poster.permissionGranted() && poster.availability() == NotificationAvailability.AVAILABLE &&
         clock.monotonicNow().bootSessionId != null
     private fun blocked(outcome: ReminderDeliveryOutcome) = ReminderDeliveryPreparation.Blocked(outcome)
+    private val deliveryPolicies = setOf(OrionDeliverReminderDescriptor.POLICY_VERSION, OrionSpokenReminderDescriptor.POLICY_VERSION)
     private class DeliveryUnavailable : RuntimeException("Reminder delivery unavailable.")
     private class DeliveryRejected : RuntimeException("Reminder delivery rejected.")
 }

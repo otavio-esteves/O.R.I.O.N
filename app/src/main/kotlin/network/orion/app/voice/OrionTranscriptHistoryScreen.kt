@@ -21,6 +21,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -30,11 +31,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import java.time.ZoneId
+import java.time.Duration
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import java.util.Locale
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import network.orion.app.reminders.formatReminderTime
@@ -146,22 +149,34 @@ internal fun OrionTranscriptHistoryScreen(
                         Text("${formatter.format(entry.capturedAt)} · $source", style = MaterialTheme.typography.labelLarge)
                         Text(entry.text ?: "Texto indisponível.")
                         if (reminders != null && entry.source != null) {
-                            val commitment = remember(entry, formatter) {
+                            val draft = remember(entry, formatter) {
                                 entry.text?.let { OrionAmbientCommitment.parseForReview(it, entry.capturedAt, formatter.zone) }
+                                    ?.prepareReview(UUID.fromString(entry.id), UUID.randomUUID(), entry.capturedAt)
                             }
-                            if (commitment != null && commitment.startsAt > clock.wallNow()) {
-                                TextButton(enabled = !busy, onClick = {
-                                    busy = true
-                                    reminderError = false
-                                    work.launch {
-                                        try {
-                                            val result = reminders.create(commitment.prepareReview(UUID.fromString(entry.id), UUID.randomUUID()))
-                                            if (result == CreateReminderResult.QUEUED) openReminders()
-                                            else reminderError = true
-                                        } finally { busy = false }
+                            if (draft != null) {
+                                val valid by produceState(draft.scheduledAt > clock.wallNow(), draft) {
+                                    while (true) {
+                                        val remaining = Duration.between(clock.wallNow(), draft.scheduledAt)
+                                        value = remaining > Duration.ZERO
+                                        if (!value) break
+                                        delay(remaining.toMillis().coerceIn(1L, 60_000L))
                                     }
-                                }) {
-                                    Text("Revisar lembrete de ${formatReminderTime(commitment.startsAt, commitment.zone)}")
+                                }
+                                if (valid) {
+                                    TextButton(enabled = !busy, onClick = {
+                                        if (draft.scheduledAt <= clock.wallNow()) return@TextButton
+                                        busy = true
+                                        reminderError = false
+                                        work.launch {
+                                            try {
+                                                val result = reminders.create(draft)
+                                                if (result == CreateReminderResult.QUEUED) openReminders()
+                                                else reminderError = true
+                                            } finally { busy = false }
+                                        }
+                                    }) {
+                                        Text("Revisar “${draft.title}” para ${formatReminderTime(draft.scheduledAt, draft.zoneId)}")
+                                    }
                                 }
                             }
                         }

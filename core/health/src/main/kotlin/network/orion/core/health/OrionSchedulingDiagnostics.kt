@@ -14,4 +14,5 @@ data class OrionSchedulingDiagnostics(
     val lastForceStopDetectedAt: Instant?,
     val lastExitReason: Int?,
     val lastExitKind: String? = null,
+    val speechFallbacksLastDay: Int = 0,
 )

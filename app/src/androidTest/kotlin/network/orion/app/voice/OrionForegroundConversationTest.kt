@@ -200,14 +200,15 @@ class OrionForegroundConversationTest {
         assertEquals(0f,controller.volume.value,0f)
     }
 
-    @Test fun finalRequestPublishesAReminderForReviewAfterTheBarrierOpens() {
+    @Test fun finalRequestsWaitForRecoveryAndClarifyTheGroceryTimeAcrossVoiceTurns() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val db = Room.inMemoryDatabaseBuilder(context, OrionDatabase::class.java).build()
         try {
             val preview = OrionVoiceTranscriptPreview()
             val output = MutableStateFlow<OrionSpokenReminder?>(null)
             val session = UUID.randomUUID()
-            preview.watch(session, MutableStateFlow(null), output)
+            val dialogue = OrionReminderDialogue()
+            preview.watch(session, MutableStateFlow(null), output, dialogue)
             val barrier = StartupBarrier()
             val ticket = barrier.beginRecovery()
             var readiness = CoreReadiness.RECOVERING
@@ -243,11 +244,39 @@ class OrionForegroundConversationTest {
             output.value = null
             assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(request(meetingId, true, "Tenho uma reunião meio dia.")))
             ingress.drain()
-            assertEquals("Reunião", output.value?.title)
+            assertEquals("Reunião às 12h", output.value?.title)
+            assertEquals(11, output.value?.civilTime?.hour)
             assertNull(db.records().reminder(meetingId.toString()))
             assertNull(db.actions().findByKey("reminder.create", meetingId.toString()))
 
             preview.stop(session)
+            val marketSession = UUID.randomUUID()
+            val answerSession = UUID.randomUUID()
+            fun marketTurn(turn: UUID, text: String): UUID {
+                val turnId = UUID.randomUUID()
+                preview.watch(turn, MutableStateFlow(null), output, dialogue)
+                val utterance = VoiceUtteranceRequest(IpcSchemaVersion(1), turnId, turn, text,
+                    true, "pt-BR", time, OrionVoiceSource.PUSH_TO_TALK, 0, turnId)
+                assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(utterance))
+                ingress.drain()
+                preview.stop(turn)
+                return turnId
+            }
+            output.value = null
+            val market = marketTurn(marketSession, "Preciso ir ao mercado depois do trabalho")
+            assertNull(output.value)
+            assertTrue(ingress.responses(market).any { it.textDelta?.contains("?") == true })
+            marketTurn(answerSession, "às 18h")
+            assertEquals("Ir ao mercado", output.value?.title)
+            assertEquals(18, output.value?.civilTime?.hour)
+
+            preview.watch(session, MutableStateFlow(null), output, dialogue)
+            val abandoned = UUID.randomUUID()
+            assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(request(abandoned, true, "Tenho reunião às 19h")))
+            preview.stop(session)
+            ingress.drain()
+            assertEquals(network.orion.core.ipc.OrionVoiceTerminalState.CANCELLED, ingress.responses(abandoned).last().terminalState)
+
             output.value = null
             assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(request(UUID.randomUUID(), true)))
             ingress.drain()

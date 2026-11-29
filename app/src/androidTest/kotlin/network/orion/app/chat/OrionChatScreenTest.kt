@@ -25,15 +25,42 @@ class OrionChatScreenTest {
         compose.waitUntil(15_000) { compose.onAllNodesWithTag("orion_chat").fetchSemanticsNodes().singleOrNull()?.config
             ?.getOrNull(SemanticsProperties.StateDescription) == "Chat disponível" }
     }
-    private fun send(text: String) {
+    private fun submit(text: String) {
         awaitChatIdle()
         compose.onNodeWithTag("orion_chat").performScrollToNode(hasTestTag("orion_chat_input")); compose.onNodeWithTag("orion_chat_input").assertIsEnabled().performTextReplacement(text)
         compose.onNodeWithTag("orion_chat").performScrollToNode(hasContentDescription("Enviar mensagem"))
         compose.onNodeWithContentDescription("Enviar mensagem").assertIsEnabled().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { assertTrue(it()) }
+    }
+    private fun send(text: String) {
+        submit(text)
         // Observe this submission rather than an idle snapshot from the previous request.
         scroll(text)
         compose.onNode(hasText(text, substring = false) and !hasSetTextAction()).assertIsDisplayed()
         awaitChatIdle()
+    }
+    @Test fun afterWorkErrandAsksForTheTimeAndOpensSpokenAlertSetupForTheConfirmedReminder() {
+        compose.waitUntil(30_000) { runtime.taskStartupBarrier.isOpen() && compose.activity.hasWindowFocus() }
+        compose.openOrionDestination("Chat")
+        send("Amanhã preciso ir ao mercado depois do trabalho")
+        val question = hasText("Que horas você sai do trabalho", substring = true)
+        compose.onNodeWithTag("orion_chat").performScrollToNode(question)
+        compose.onNode(question).assertIsDisplayed()
+
+        submit("às 18h")
+        compose.onNodeWithTag("orion_reminders_editor").assertExists()
+        compose.onNodeWithText("Ir ao mercado").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithContentDescription("Escolher hora").performScrollTo().assertTextContains("18:00")
+        val action = compose.onNodeWithTag("orion_command_submit")
+        action.performScrollTo().performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithTag("orion_bound_summary").fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithTag("orion_bound_summary").assertTextContains("Ir ao mercado", substring = true)
+            .assertTextContains("18:00", substring = true)
+        action.performScrollTo().performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Configurar aviso falado").fetchSemanticsNodes().size == 1 }
+        compose.onNodeWithText("Configurar aviso falado").performClick()
+        compose.onNodeWithTag("orion_reminders").performScrollToNode(hasText("Ativar aviso falado"))
+        compose.onNodeWithText("Ativar aviso falado").assertIsEnabled()
+        compose.onNodeWithTag("orion_reminder_delivery_confirmation").assertDoesNotExist()
     }
     @Test fun rejectedTaskDraftRemainsEditableAndCanBeCorrected() {
         compose.waitUntil(30_000) { runtime.taskStartupBarrier.isOpen() && compose.activity.hasWindowFocus() }

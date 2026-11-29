@@ -112,7 +112,7 @@ dependencies {
             add("${previewBuildType}CompileOnly", files(neuralApiDir.map { it.file("classes.jar") }).builtBy(checkNotNull(neuralApi)))
         }
     }
-    if (ambientParakeetAar != null) androidTestImplementation(files(ambientParakeetAar))
+    (ambientSpeakerAar ?: ambientParakeetAar)?.let { androidTestImplementation(files(it)) }
     api(project(":voice:ipc"))
     implementation(project(":core:time"))
     implementation(libs.androidx.core)

@@ -53,6 +53,20 @@ class OrionChatControllerTest {
     }
     private fun controller(scope: CoroutineScope, tasks: Tasks, cortex: Cortex) = OrionChatController(scope, tasks,
         DeviceInformationGateway { null }, cortex)
+
+    @Test fun aLocalClarificationIsAVisibleTurnAndNeverCallsTheModelOrASkill() = runBlocking {
+        val tasks = Tasks()
+        val cortex = Cortex()
+        val chat = controller(this, tasks, cortex)
+        val user = "Preciso ir ao mercado depois do trabalho."
+        val question = "A que horas você sai do trabalho?"
+        assertTrue(chat.showLocalReply(user, question))
+        assertEquals(listOf(user, question), chat.state.value.turns.map { it.text })
+        assertEquals(0, cortex.configs)
+        assertEquals(0, tasks.creates)
+        chat.close()
+        assertFalse(chat.showLocalReply(user, question))
+    }
     @Test fun eachLiveTurnCarriesItsOwnCreationInstantFromTheInjectedClock() = runBlocking {
         val start = java.time.Instant.parse("2026-08-12T13:09:00Z")
         var tick = 0L

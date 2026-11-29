@@ -133,6 +133,7 @@ internal fun OrionVoicePresencePage(
             title = "Foi isso?"
             note =
                 if (!reviewingExample && notice != null) notice
+                else if (!reviewingExample && hasReview && reply != null) reply
                 else "Ajuste o texto antes de continuar."
             posture = OrionPresencePosture.REVIEW
             primary =

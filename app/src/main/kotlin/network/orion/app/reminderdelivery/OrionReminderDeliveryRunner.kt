@@ -2,6 +2,7 @@ package network.orion.app.reminderdelivery
 
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import network.orion.app.notifications.OrionNotificationInvocationPermit
@@ -15,6 +16,11 @@ import network.orion.core.model.Capability
 import network.orion.core.model.OrionIntent
 import network.orion.core.orchestrator.notifications.NotificationAvailability
 import network.orion.core.orchestrator.reminders.*
+import network.orion.app.voice.OrionAmbientCommitment
+import network.orion.app.voice.OrionAmbientReminderPreparation
+import network.orion.core.skills.metadata.SkillDescriptor
+import network.orion.core.skills.metadata.reminders.OrionAmbientReminderDescriptor
+import network.orion.core.skills.metadata.reminders.OrionSpokenReminderDescriptor
 import network.orion.core.skills.metadata.reminders.OrionDeliverReminderDescriptor
 import network.orion.core.time.OrionClock
 import network.orion.data.actions.*
@@ -30,37 +36,85 @@ internal class OrionReminderDeliveryRunner(
     private val clock: OrionClock,
     private val barrier: StartupBarrier,
     private val poster: OrionNotificationPoster,
+    private val speaker: OrionReminderSpeaker?,
+    private val currentZone: () -> ZoneId,
+    private val qualifiedAmbientGrant: OrionQualifiedAmbientGrant?,
 ) {
-    /** A received callback fact may be acknowledged after a clock jump; this never authorizes invocation. */
-    fun dueReferenceAllowed(reminderId: UUID, generation: Long, actionId: UUID): Boolean {
-        val row = matchingRow(reminderId, generation, actionId) ?: return false
-        val stored = (actions.read(actionId) as? ActionReadResult.Ready)?.action ?: return false
-        if (stored.status != ActionStatus.CONFIRMED || !stored.requiresConfirmation) return false
-        val metadata = db.actions().find(actionId.toString()) ?: return false
-        if (metadata.idempotencyScope != "reminder.deliver" || metadata.idempotencyKey != actionId.toString()) return false
-        val expected = normalized(row, actionId)
-        val receipt = stored.confirmation ?: return false
-        val binding = ActionConfirmationBinding(clock).prepare(expected)
+    private class Plan(val request: NormalizedActionRequest, val descriptor: SkillDescriptor,
+        val text: String?, val expiresAt: Instant, val revision: Long? = null)
+
+    /** Structural validation lets a callback fact survive a clock jump without granting an effect. */
+    private fun confirmedPlan(row: ReminderEntity, stored: StoredAction): Plan? {
+        val id = stored.request.actionId
+        if (stored.status != ActionStatus.CONFIRMED) return null
+        val metadata = db.actions().find(id.toString()) ?: return null
+        if (metadata.idempotencyScope != stored.request.skill) return null
         val due = Instant.ofEpochMilli(row.scheduledAt)
-        return stored.request == expected && receipt.actionId == actionId &&
-            receipt.policyVersionAtConfirmation == expected.policyVersion &&
+        val reminderId = UUID.fromString(row.reminderId)
+        val plan = if (stored.request.skill == OrionAmbientReminderDescriptor.NAME) {
+            if (stored.requiresConfirmation || reminderId != id || row.fireGeneration != 1L) return null
+            val fields = stored.request.canonicalNormalizedArguments.split('|')
+            if (fields.size != 5) return null
+            val kind = OrionAmbientCommitment.Kind.entries.find { it.name == fields[2] } ?: return null
+            val startsAt = fields[3].toLongOrNull()?.let(Instant::ofEpochMilli) ?: return null
+            val revision = stored.request.normalizedTarget.removePrefix("orion_ambient_reminder/").toLongOrNull() ?: return null
+            val zone = try { ZoneId.of(row.zoneId) } catch (_: java.time.DateTimeException) { return null }
+            val commitment = OrionAmbientCommitment(kind, startsAt, zone)
+            if (revision <= 0 || commitment.noticeAt != due || startsAt <= due ||
+                metadata.idempotencyKey != OrionAmbientReminderPreparation.commitmentKey(commitment).toString()) return null
+            Plan(OrionAmbientReminderPreparation.normalized(id, commitment, revision), OrionAmbientReminderDescriptor.value,
+                commitment.spokenNotice, startsAt, revision)
+        } else {
+            if (!stored.requiresConfirmation || metadata.idempotencyKey != id.toString()) return null
+            val descriptor = when (stored.request.policyVersion) {
+                OrionSpokenReminderDescriptor.POLICY_VERSION -> OrionSpokenReminderDescriptor.value
+                OrionDeliverReminderDescriptor.POLICY_VERSION -> OrionDeliverReminderDescriptor.value
+                else -> return null
+            }
+            // All edits/snoozes revoke the alarm generation. Read the words from the encrypted, confirmed
+            // action instead of decrypting the reminder again for each reconciliation or callback.
+            val text = if (descriptor == OrionSpokenReminderDescriptor.value) {
+                OrionReminderDeliveryPolicy.boundSpokenText(reminderId, row.fireGeneration, due,
+                    stored.request.canonicalNormalizedArguments) ?: return null
+            } else null
+            val preview = ReminderDeliveryPreview(reminderId, row.version, row.fireGeneration, due,
+                id, 0, "", stored.request.policyVersion, text)
+            Plan(OrionReminderDeliveryPolicy.normalized(preview), descriptor, text, OrionReminderDeliveryPolicy.expiresAt(due))
+        }
+        val receipt = stored.confirmation ?: return null
+        val binding = ActionConfirmationBinding(clock).prepare(plan.request)
+        return plan.takeIf { stored.request == plan.request && receipt.actionId == id &&
+            receipt.policyVersionAtConfirmation == plan.request.policyVersion &&
             receipt.normalizedPayloadHash == binding.normalizedPayloadHash &&
             receipt.confirmedPayloadHash == binding.normalizedPayloadHash &&
             receipt.confirmationFingerprint == binding.confirmationFingerprint &&
             receipt.payloadLockedAt == receipt.confirmedAt && receipt.confirmedAt.isBefore(due) &&
-            receipt.confirmationExpiresAt == OrionReminderDeliveryPolicy.expiresAt(due)
+            receipt.confirmationExpiresAt == plan.expiresAt }
+    }
+
+    private fun grantActive(plan: Plan): Boolean {
+        val revision = plan.revision ?: return true
+        return try { qualifiedAmbientGrant?.currentRevision() == revision }
+        catch (cancelled: CancellationException) { throw cancelled }
+        catch (_: RuntimeException) { false }
+    }
+
+    private fun ready(plan: Plan, stored: StoredAction, row: ReminderEntity) =
+        grantActive(plan) && clock.wallNow() >= Instant.ofEpochMilli(row.scheduledAt) &&
+            stored.confirmation?.let { ActionConfirmationBinding(clock).validate(plan.request, it) } ==
+            ConfirmationBindingResult.VALID_BINDING
+
+    fun dueReferenceAllowed(reminderId: UUID, generation: Long, actionId: UUID): Boolean {
+        val row = matchingRow(reminderId, generation, actionId) ?: return false
+        val stored = (actions.read(actionId) as? ActionReadResult.Ready)?.action ?: return false
+        return confirmedPlan(row, stored) != null
     }
 
     fun dueAllowed(reminderId: UUID, generation: Long, actionId: UUID): Boolean {
-        if (!dueReferenceAllowed(reminderId, generation, actionId)) return false
         val row = matchingRow(reminderId, generation, actionId) ?: return false
         val stored = (actions.read(actionId) as? ActionReadResult.Ready)?.action ?: return false
-        if (stored.status != ActionStatus.CONFIRMED || !stored.requiresConfirmation) return false
-        val expected = normalized(row, actionId)
-        val receipt = stored.confirmation ?: return false
-        return stored.request == expected && !clock.wallNow().isBefore(Instant.ofEpochMilli(row.scheduledAt)) &&
-            receipt.confirmationExpiresAt == OrionReminderDeliveryPolicy.expiresAt(Instant.ofEpochMilli(row.scheduledAt)) &&
-            ActionConfirmationBinding(clock).validate(expected, receipt) == ConfirmationBindingResult.VALID_BINDING
+        val plan = confirmedPlan(row, stored) ?: return false
+        return ready(plan, stored, row)
     }
 
     fun executeDue(reminderId: UUID, generation: Long): ReminderDeliveryOutcome {
@@ -76,22 +130,31 @@ internal class OrionReminderDeliveryRunner(
             ActionStatus.CONFIRMED -> Unit
             else -> return ReminderDeliveryOutcome.REJECTED
         }
-        if (!dueAllowed(reminderId, generation, actionId)) return ReminderDeliveryOutcome.REJECTED
-        if (db.events().count() >= 10_000) return ReminderDeliveryOutcome.UNAVAILABLE
-        val actionRow = db.actions().find(actionId.toString()) ?: return ReminderDeliveryOutcome.UNAVAILABLE
-        if (actionRow.idempotencyScope != "reminder.deliver" || actionRow.idempotencyKey != actionId.toString())
-            return ReminderDeliveryOutcome.REJECTED
-        val expected = normalized(row, actionId)
+        val plan = confirmedPlan(row, stored) ?: return ReminderDeliveryOutcome.REJECTED
+        if (!ready(plan, stored, row) || matchingRow(reminderId, generation, actionId) == null) return ReminderDeliveryOutcome.REJECTED
+        val requiredEvents = if (plan.text == null) 1 else 2
+        if (db.events().count() > 10_000 - requiredEvents) return ReminderDeliveryOutcome.UNAVAILABLE
+        val descriptor = plan.descriptor
+        val expected = plan.request
+        val text = plan.text
         val originalReceipt = stored.confirmation ?: return ReminderDeliveryOutcome.REJECTED
         val authority = object : ActionExecutionAuthority {
             override fun startupBarrierOpen() = barrier.isOpen()
-            override fun descriptorFor(skill: String) = OrionDeliverReminderDescriptor.value.takeIf { it.name == skill }
-            override fun currentPolicyVersion() = OrionDeliverReminderDescriptor.POLICY_VERSION
-            override fun policyAllows(request: NormalizedActionRequest) = request == expected &&
+            override fun descriptorFor(skill: String) = descriptor.takeIf { it.name == skill }
+            override fun currentPolicyVersion() = expected.policyVersion
+            override fun policyAllows(request: NormalizedActionRequest) = request == expected && grantActive(plan) &&
                 matchingRow(reminderId, generation, actionId) != null &&
                 !clock.wallNow().isBefore(Instant.ofEpochMilli(row.scheduledAt))
-            override fun capabilityAvailable(capability: Capability) = capability == OrionDeliverReminderDescriptor.DELIVERY_CAPABILITY && available()
-            override fun permissionGranted(permission: String) = permission == OrionDeliverReminderDescriptor.POST_PERMISSION && poster.permissionGranted()
+            override fun capabilityAvailable(capability: Capability) = when (capability) {
+                OrionAmbientReminderDescriptor.CAPABILITY -> grantActive(plan) && (speaker != null || available())
+                OrionDeliverReminderDescriptor.DELIVERY_CAPABILITY -> available()
+                else -> false
+            }
+            override fun permissionGranted(permission: String) = when (permission) {
+                OrionAmbientReminderDescriptor.RECORD_PERMISSION -> plan.revision != null && grantActive(plan)
+                OrionDeliverReminderDescriptor.POST_PERMISSION -> poster.permissionGranted()
+                else -> false
+            }
             override fun userPresent() = false // This descriptor explicitly authorizes a future one-shot background alert.
         }
         val execution = OrionActionExecutionStore(db, actions, clock, authority)
@@ -113,7 +176,7 @@ internal class OrionReminderDeliveryRunner(
             if (bound.request != expected || bound.confirmation != originalReceipt ||
                 ActionExecutionValidation.denyReason(bound.request, bound.requiresConfirmation, authority) != null) return false
             // Resample clocks after potentially slow platform/database capability work.
-            if (!available() || !poster.permissionGranted() || !barrier.isOpen()) return false
+            if (!barrier.isOpen() || !grantActive(plan) || (plan.revision == null && (!available() || !poster.permissionGranted()))) return false
             // Capability reads can cross Binder. Cancellation/snooze or series revocation
             // during that work must invalidate the exact binding before invocation.
             val latestOwner = db.actions().find(actionId.toString()) ?: return false
@@ -125,21 +188,36 @@ internal class OrionReminderDeliveryRunner(
                 matchingRow(reminderId, generation, actionId) == null) return false
             if (ActionConfirmationBinding(clock).validate(expected, originalReceipt) != ConfirmationBindingResult.VALID_BINDING) return false
             if (claim.lease.statusAt(clock.monotonicNow()) != ActionLeaseStatus.ACTIVE) return false
-            return barrier.isOpen() && !db.inTransaction() && !Thread.holdsLock(barrier)
+            return grantActive(plan) && barrier.isOpen() && !db.inTransaction() && !Thread.holdsLock(barrier)
         }
-        val skill = OrionDeliverReminderSkill(OrionOwnedReminderDelivery { input, context ->
+        var speechEvent: String? = null
+        val skill = OrionDeliverReminderSkill(descriptor, OrionOwnedReminderDelivery { input, context ->
             if (input.reminderId != reminderId || input.generation != generation || input.scheduledAt.toEpochMilli() != row.scheduledAt ||
                 context.actionId != actionId || context.executionId != claim.lease.executionId || context.actionVersion != claim.version)
                 return@OrionOwnedReminderDelivery ReminderDeliveryEffectResult.NOT_OWNED
             if (!permitted()) return@OrionOwnedReminderDelivery ReminderDeliveryEffectResult.NOT_INVOKED
-            when (poster.post(actionId, notification, OrionNotificationInvocationPermit { permitted() })) {
+            fun maySpeak() = OrionReminderDeliveryPolicy.maySpeak(input.scheduledAt, clock.wallNow(), currentZone())
+            val timely = text != null && maySpeak()
+            val result = if (timely && text != null && speaker != null) {
+                speaker.speak(actionId, text, OrionNotificationInvocationPermit { permitted() && maySpeak() })
+            } else NotificationPostResult.NOT_INVOKED
+            if (text != null) speechEvent = when {
+                result == NotificationPostResult.POSTED -> OrionEventDao.REMINDER_SPOKEN
+                !timely || !maySpeak() -> OrionEventDao.REMINDER_SPEECH_SUPPRESSED
+                else -> OrionEventDao.REMINDER_SPEECH_FALLBACK
+            }
+            // An uncertain utterance must never produce a second external effect.
+            val delivered = if (result == NotificationPostResult.NOT_INVOKED) {
+                poster.post(actionId, notification, OrionNotificationInvocationPermit { permitted() })
+            } else result
+            when (delivered) {
                 NotificationPostResult.POSTED -> ReminderDeliveryEffectResult.POSTED
                 NotificationPostResult.NOT_INVOKED -> ReminderDeliveryEffectResult.NOT_INVOKED
                 NotificationPostResult.NOT_OWNED -> ReminderDeliveryEffectResult.NOT_OWNED
                 NotificationPostResult.UNKNOWN -> ReminderDeliveryEffectResult.UNKNOWN
             }
         })
-        val intent = OrionIntent(OrionDeliverReminderDescriptor.value.name, 1.0,
+        val intent = OrionIntent(descriptor.name, 1.0,
             OrionReminderDeliveryPreparer.prepare(reminderId, generation, Instant.ofEpochMilli(row.scheduledAt)),
             "SCHEDULER", false, actionId)
         val result = try {
@@ -164,6 +242,7 @@ internal class OrionReminderDeliveryRunner(
                         "REMINDER_FIRED", 1, current.sensitivity, at, actionId.toString())
                     check(db.reminderSchedules().completeDeliveryWithEvent(current.reminderId, current.version, generation,
                         actionId.toString(), at, event) == ActionMutation.APPLIED)
+                    speechEvent?.let { db.events().append(event.copy(eventId = UUID.randomUUID().toString(), eventType = it)) }
                     OrionReminderSeriesAdvancer(db).advance(current.reminderId, generation, actionId.toString(), at)
                 }
                 ReminderDeliveryOutcome.POSTED
@@ -183,10 +262,6 @@ internal class OrionReminderDeliveryRunner(
             }
         }
     }
-    private fun normalized(row: ReminderEntity, actionId: UUID) = OrionReminderDeliveryPolicy.normalized(
-        ReminderDeliveryPreview(UUID.fromString(row.reminderId), row.version, row.fireGeneration,
-            Instant.ofEpochMilli(row.scheduledAt), actionId, 0, "", OrionDeliverReminderDescriptor.POLICY_VERSION),
-    )
     private fun matchingRow(id: UUID, generation: Long, actionId: UUID): ReminderEntity? = db.reminders().find(id.toString())?.takeIf {
         it.status == ReminderStatus.PENDING && it.fireGeneration == generation && it.deliveryActionId == actionId.toString() &&
             OrionReminderSeriesAdvancer(db).referenceAllowed(it.reminderId, generation, actionId.toString(), it.scheduledAt)

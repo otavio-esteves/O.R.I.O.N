@@ -34,6 +34,8 @@ internal class OrionReminderDeliveryUiGateway(
     }
     override suspend fun prepare(reminderId: UUID, expectedVersion: Long): ReminderDeliveryPreparation =
         current()?.prepare(reminderId, expectedVersion) ?: ReminderDeliveryPreparation.Blocked(ReminderDeliveryOutcome.UNAVAILABLE)
+    override suspend fun prepareSpoken(reminderId: UUID, expectedVersion: Long): ReminderDeliveryPreparation =
+        current()?.prepareSpoken(reminderId, expectedVersion) ?: ReminderDeliveryPreparation.Blocked(ReminderDeliveryOutcome.UNAVAILABLE)
     override suspend fun prepareSeries(reminderId: UUID, expectedVersion: Long,
         rule: network.orion.core.model.OrionReminderRecurrenceRule): ReminderSeriesPreparation =
         current()?.prepareSeries(reminderId, expectedVersion, rule)
