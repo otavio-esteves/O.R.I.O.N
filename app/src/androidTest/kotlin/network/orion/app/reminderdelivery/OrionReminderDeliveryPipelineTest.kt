@@ -5,11 +5,33 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.time.Instant
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import network.orion.app.OrionMaintenancePasses
+import network.orion.app.chat.OrionWrittenDraft
+import network.orion.app.chat.parseWrittenDraft
 import network.orion.app.notifications.*
+import network.orion.app.reminders.OrionReminderAdmissionOwner
+import network.orion.app.reminders.OrionReminderKernel
+import network.orion.app.reminders.OrionReminderUiGateway
+import network.orion.app.scheduling.OrionReconciliationCursors
+import network.orion.app.scheduling.OrionSchedulingCoordinator
+import network.orion.app.voice.OrionReminderDialogue
+import network.orion.core.commands.reminders.CreateReminder
+import network.orion.core.commands.reminders.CreateReminderResult
+import network.orion.core.policy.reminders.OrionPolicyEvidence
+import network.orion.scheduler.alarms.*
 import network.orion.core.actions.*
 import network.orion.core.commands.notifications.ValidatedPostNotification
 import network.orion.core.common.process.OrionProcessRole
@@ -41,10 +63,22 @@ class OrionReminderDeliveryPipelineTest {
     private lateinit var gateway: ReminderDeliveryGateway
     private lateinit var channel: OrionReminderDeliveryAdmissions.UiChannel
     private val barrier = StartupBarrier()
+    private var zone: ZoneId = ZoneOffset.UTC
     private var wall = Instant.parse("2026-11-07T10:00:00Z")
     private var monotonic = MonotonicInstant(BootSessionId(7), 100)
     private var permission = true
     private var present = true
+    private val spoken = mutableListOf<String>()
+    private var ambientRevision: Long? = 1
+    private var beforeSpeech: (() -> Unit)? = null
+    private var speechResult = NotificationPostResult.POSTED
+    private val speaker = OrionReminderSpeaker { _, text, permit ->
+        check(!db.inTransaction() && !Thread.holdsLock(barrier))
+        beforeSpeech?.invoke()
+        if (!permit.allows()) NotificationPostResult.NOT_INVOKED else speechResult.also {
+            if (it != NotificationPostResult.NOT_INVOKED) spoken += text
+        }
+    }
     private var invocations = 0
     private var result = NotificationPostResult.POSTED
     private var beforePermit: (() -> Unit)? = null
@@ -81,15 +115,16 @@ class OrionReminderDeliveryPipelineTest {
         db = Room.databaseBuilder(context, OrionDatabase::class.java, name).build()
         barrier.releaseAfterRecovery(barrier.beginRecovery(), CoreReadiness.DEGRADED_SAFE)
         pipeline = OrionReminderDeliveryPipeline(db, encryption, clock, barrier, { CoreReadiness.DEGRADED_SAFE },
-            { true }, OrionProcessRole.MAIN, { present }, poster)
+            { true }, OrionProcessRole.MAIN, { present }, poster, speaker = speaker, currentZone = { zone },
+            qualifiedAmbientGrant = OrionQualifiedAmbientGrant { ambientRevision })
         channel = pipeline.openUiChannel().apply { onResumed(true); onWindowFocus(true) }
         gateway = pipeline.gateway(channel)
     }
     @After fun close() { channel.close(); db.close(); context.deleteDatabase(name) }
-    private fun create(): UUID {
+    private fun create(at: Instant = wall.plusSeconds(60)): UUID {
         val id = UUID.randomUUID()
         OrionReminderStore(db, encryption, clock).create(id, byteArrayOf(1), Sensitivity.SENSITIVE,
-            wall.plusSeconds(60), ZoneOffset.UTC, UUID.randomUUID())
+            at, ZoneOffset.UTC, UUID.randomUUID())
         return id
     }
     private suspend fun enable(id: UUID): ReminderDeliveryPreview {
@@ -97,6 +132,211 @@ class OrionReminderDeliveryPipelineTest {
             as ReminderDeliveryPreparation.Ready
         assertEquals(ReminderDeliveryOutcome.ENABLED, gateway.confirm(prepared.preview))
         return prepared.preview
+    }
+
+    private suspend fun reviewSpeech(title: String, time: Instant): ReminderDeliveryPreview {
+        val id = UUID.randomUUID()
+        val command = network.orion.core.commands.reminders.CreateReminder(id, title, time, ZoneOffset.UTC, id, id)
+        val prepared = network.orion.core.commands.reminders.OrionCreateReminderPreparer.prepare(command)
+            as network.orion.core.commands.reminders.CreateReminderPreparation.Ready
+        OrionReminderStore(db, encryption, clock).create(id, prepared.reminder.canonicalNormalizedArguments.toByteArray(),
+            Sensitivity.SENSITIVE, time, ZoneOffset.UTC, id)
+        val preview = (gateway.prepareSpoken(id, 0) as ReminderDeliveryPreparation.Ready).preview
+        assertTrue(preview.spokenText!!.contains(title))
+        assertEquals(ReminderDeliveryOutcome.REJECTED, gateway.confirm(preview.copy(spokenText = "Outro assunto")))
+        assertEquals(ReminderDeliveryOutcome.ENABLED, gateway.confirm(preview))
+        return preview
+    }
+
+    @Test fun confirmedMeetingAndErrandAreSpokenOnceAtTheirTime() = runBlocking {
+        zone = ZoneId.of("America/Sao_Paulo")
+        val dialogue = OrionReminderDialogue()
+        fun say(text: String) = parseWrittenDraft(text, wall, zone, dialogue)
+        val meeting = say("Tenho uma reunião com a Ana às 19h") as OrionWrittenDraft.Reminder
+        assertTrue(say("Preciso ir ao mercado depois do trabalho") is OrionWrittenDraft.AskTime)
+        val grocery = say("Saio às 18h30") as OrionWrittenDraft.Reminder
+        val owner = OrionReminderAdmissionOwner(OrionProcessRole.MAIN, barrier,
+            { OrionPolicyEvidence.SATISFIED }, { OrionPolicyEvidence.SATISFIED })
+        val creationChannel = owner.openUiChannel().apply { onResumed(true); onWindowFocus(true) }
+        val kernel = OrionReminderKernel(db, encryption, clock, barrier, owner, { CoreReadiness.DEGRADED_SAFE }, { true })
+        val creation = OrionReminderUiGateway(creationChannel, { kernel }, clock)
+        val examples = listOf(meeting to "Lembrete das 18h. Reunião com a Ana às 19h",
+            grocery to "Lembrete das 18h30. Ir ao mercado")
+        val authorized = examples.map { (draft, expectedSpeech) ->
+            val due = checkNotNull(draft.civilTime)
+            val id = UUID.randomUUID()
+            val command = CreateReminder(id, draft.title, due.toInstant(), due.zone, id, UUID.randomUUID())
+            assertEquals(CreateReminderResult.QUEUED, creation.create(command))
+            val pending = creation.pending().single()
+            assertNull(db.reminders().find(id.toString()))
+            assertEquals(ReminderOperationOutcome.APPLIED, creation.confirm(pending.actionId, pending.version))
+            val row = checkNotNull(db.reminders().find(id.toString()))
+            val preview = (gateway.prepareSpoken(id, row.version) as ReminderDeliveryPreparation.Ready).preview
+            assertEquals(expectedSpeech, preview.spokenText)
+            assertEquals(ReminderDeliveryOutcome.ENABLED, gateway.confirm(preview))
+            assertFalse(pipeline.dueAllowed(preview.actionId))
+            preview
+        }
+        creationChannel.close()
+        channel.close()
+        barrier.beginRecovery()
+        db.close()
+        open()
+        val coordinator = coordinator()
+        for (preview in authorized) {
+            wall = preview.scheduledAt
+            assertNotNull(coordinator.acceptAlarm(preview.reminderId, preview.generation))
+            assertEquals(ReminderDeliveryOutcome.POSTED, coordinator.deliverAcceptedAlarm(preview.reminderId, preview.generation))
+            assertEquals(ReminderDeliveryOutcome.POSTED, pipeline.executeDue(preview.reminderId, preview.generation))
+            val fired = checkNotNull(db.reminders().find(preview.reminderId.toString()))
+            assertEquals(ReminderStatus.FIRED, fired.status)
+            assertEquals(1, spoken.count { it == preview.spokenText })
+        }
+        assertEquals(listOf(Instant.parse("2026-11-07T21:00:00Z"), Instant.parse("2026-11-07T21:30:00Z")),
+            authorized.map { it.scheduledAt })
+        assertEquals(0, invocations)
+    }
+
+    private fun coordinator(core: Mutex = Mutex()): OrionSchedulingCoordinator {
+        val cursors = object : OrionReconciliationCursors {
+            override suspend fun read(name: String): String? = null
+            override suspend fun write(name: String, cursor: String?) = Unit
+        }
+        val alarms = object : OrionReminderAlarmPort {
+            override fun schedule(token: OrionAlarmToken, triggerAt: Instant, requirements: AlarmRequirements) =
+                AlarmRegistrationResult.Unavailable
+            override fun cancel(token: OrionAlarmToken) = true
+        }
+        return OrionSchedulingCoordinator(db, encryption, clock, barrier, { CoreReadiness.DEGRADED_SAFE },
+            { true }, cursors, pipeline, alarms, core = core)
+    }
+
+    @Test fun secondAlarmCanCompleteWhileMaintenanceAwaitsSpeech() = runBlocking {
+        val first = reviewSpeech("Consulta", wall.plusSeconds(60))
+        val next = enable(create(wall.plusSeconds(120)))
+        val core = Mutex()
+        val coordinator = coordinator(core)
+        val maintenance = OrionMaintenancePasses(core)
+        val speaking = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        beforeSpeech = {
+            speaking.complete(Unit)
+            check(release.await(15, TimeUnit.SECONDS))
+        }
+        wall = first.scheduledAt
+        val pass = async(Dispatchers.IO) {
+            maintenance.run({ coordinator }, { it.deliverDue() }) { _, result -> result.healthy }
+        }
+        try {
+            withTimeout(5_000) {
+                speaking.await()
+                wall = next.scheduledAt
+                core.withLock {
+                    assertEquals(ActionStatus.RUNNING, db.actions().find(first.actionId.toString())?.status)
+                    assertNotNull(coordinator.acceptAlarm(next.reminderId, next.generation))
+                }
+                assertEquals(ReminderDeliveryOutcome.POSTED, coordinator.deliverAcceptedAlarm(next.reminderId, next.generation))
+                assertEquals(ReminderStatus.FIRED, db.reminders().find(next.reminderId.toString())?.status)
+                assertFalse(pass.isCompleted)
+            }
+        } finally {
+            release.countDown()
+        }
+        assertTrue(pass.await())
+        assertEquals(ActionStatus.SUCCEEDED, db.actions().find(first.actionId.toString())?.status)
+        assertEquals(listOf(first.spokenText), spoken)
+        assertEquals(1, invocations)
+    }
+
+    @Test fun unavailableAudioQuietHoursAndLateArrivalFallBackToText() = runBlocking {
+        for ((offset, late) in listOf(60L to 0L, 120L to 1800L, 43200L to 0L)) {
+            val preview = reviewSpeech("Ir ao mercado", wall.plusSeconds(offset))
+            speechResult = if (offset == 60L) NotificationPostResult.NOT_INVOKED else NotificationPostResult.POSTED
+            wall = preview.scheduledAt.plusSeconds(late)
+            assertEquals(ReminderDeliveryOutcome.POSTED, pipeline.executeDue(preview.reminderId, preview.generation))
+        }
+        assertTrue(spoken.isEmpty())
+        assertEquals(3, invocations)
+        val since = wall.minusSeconds(86_400).toEpochMilli()
+        assertEquals(3, db.events().reminderSpeechFallbacks(since, wall.toEpochMilli()))
+        assertEquals(OrionEventDao.REMINDER_SPEECH_FALLBACK, db.events().latestReminderAudioOutcome(since, wall.toEpochMilli()))
+        val next = reviewSpeech("Consulta", wall.plusSeconds(43_200))
+        wall = next.scheduledAt
+        assertEquals(ReminderDeliveryOutcome.POSTED, pipeline.executeDue(next.reminderId, next.generation))
+        assertEquals(OrionEventDao.REMINDER_SPOKEN, db.events().latestReminderAudioOutcome(since, wall.toEpochMilli()))
+    }
+
+    private fun attributedMeeting(): Pair<UUID, network.orion.app.voice.OrionAmbientCommitment> {
+        val meeting = checkNotNull(network.orion.app.voice.OrionAmbientCommitment.parse(
+            "Tenho uma reunião amanhã às 19h.", wall, ZoneOffset.UTC))
+        val id = checkNotNull(barrier.whileOpen {
+            db.runInTransaction(java.util.concurrent.Callable {
+                network.orion.app.voice.OrionAmbientReminderPreparation(db, encryption, clock, barrier)
+                    .prepare(meeting, 1, UUID.randomUUID())
+            })
+        })
+        return id to meeting
+    }
+
+    @Test fun attributedMeetingSpeaksAtSixExactlyOnceWhileGrantIsCurrent() {
+        val (id, meeting) = attributedMeeting()
+        wall = meeting.noticeAt
+        assertEquals(18, wall.atZone(ZoneOffset.UTC).hour)
+        assertTrue(pipeline.dueAllowed(id))
+        repeat(2) { assertEquals(ReminderDeliveryOutcome.POSTED, pipeline.executeDue(id, 1)) }
+        assertEquals(listOf("Senhor, não se esqueça da reunião às 19h."), spoken)
+        assertEquals(0, invocations)
+    }
+
+    @Test fun productionDefaultWithoutQualifiedProviderCannotSpeakAttributedFixture() {
+        val (id, meeting) = attributedMeeting()
+        wall = meeting.noticeAt
+        val closed = OrionReminderDeliveryPipeline(db, encryption, clock, barrier, { CoreReadiness.DEGRADED_SAFE },
+            { true }, OrionProcessRole.MAIN, { present }, poster, speaker = speaker)
+        assertFalse(closed.dueAllowed(id))
+        assertEquals(ReminderDeliveryOutcome.REJECTED, closed.executeDue(id, 1))
+        assertEquals(ActionStatus.CONFIRMED, db.actions().find(id.toString())?.status)
+        assertTrue(spoken.isEmpty())
+        assertEquals(0, invocations)
+    }
+
+    @Test fun fullOutboxLeavesSpokenActionUnclaimedUntilBothEventsCanCommit() = runBlocking {
+        val preview = reviewSpeech("Reunião", wall.plusSeconds(60))
+        val fill = 9_999 - db.events().count()
+        db.openHelper.writableDatabase.execSQL("""WITH RECURSIVE counter(n) AS (
+            SELECT 1 UNION ALL SELECT n+1 FROM counter WHERE n < ?)
+            INSERT INTO orion_domain_event_outbox(eventId,aggregateId,aggregateVersion,eventType,schemaVersion,
+                payloadSensitivity,occurredAt,correlationId,status,attemptCount,nextAttemptAt,deliveredAt,version)
+            SELECT printf('00000000-0000-0000-0000-%012x',n),?,n,'TASK_CREATED',1,'SENSITIVE',
+                0,?,'DELIVERED',1,0,0,2 FROM counter""", arrayOf<Any>(fill, preview.reminderId.toString(), preview.actionId.toString()))
+        wall = preview.scheduledAt
+        assertEquals(ReminderDeliveryOutcome.UNAVAILABLE, pipeline.executeDue(preview.reminderId, preview.generation))
+        assertEquals(ActionStatus.CONFIRMED, db.actions().find(preview.actionId.toString())?.status)
+        assertTrue(spoken.isEmpty())
+        assertEquals(0, invocations)
+        db.openHelper.writableDatabase.execSQL("DELETE FROM orion_domain_event_outbox WHERE eventId='00000000-0000-0000-0000-000000000001'")
+        speechResult = NotificationPostResult.NOT_INVOKED
+        assertEquals(ReminderDeliveryOutcome.POSTED, pipeline.executeDue(preview.reminderId, preview.generation))
+        assertEquals(10_000, db.events().count())
+        assertEquals(1, invocations)
+    }
+
+    @Test fun revocationAfterClaimBlocksBothAmbientSpeechAndFallback() {
+        val (id, meeting) = attributedMeeting()
+        wall = meeting.noticeAt
+        beforeSpeech = { ambientRevision = 2 }
+        assertEquals(ReminderDeliveryOutcome.UNAVAILABLE, pipeline.executeDue(id, 1))
+        assertTrue(spoken.isEmpty())
+        assertEquals(0, invocations)
+    }
+
+    @Test fun ambiguousSpeechNeverPostsFallbackOrInvokesAgain() = runBlocking {
+        val preview = reviewSpeech("Reunião", wall.plusSeconds(60))
+        speechResult = NotificationPostResult.UNKNOWN
+        wall = preview.scheduledAt
+        repeat(2) { assertEquals(ReminderDeliveryOutcome.UNKNOWN, pipeline.executeDue(preview.reminderId, preview.generation)) }
+        assertEquals(listOf(preview.spokenText), spoken)
+        assertEquals(0, invocations)
     }
 
     @Test fun oldReminderCreationAloneNeverAuthorizesNotification() {

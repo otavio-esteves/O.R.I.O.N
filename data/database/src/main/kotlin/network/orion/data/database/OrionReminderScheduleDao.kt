@@ -22,7 +22,7 @@ abstract class OrionReminderScheduleDao {
 
     @Query("""SELECT reminder.* FROM orion_reminders AS reminder
         INNER JOIN orion_action_requests AS owned_action ON owned_action.actionId = reminder.deliveryActionId
-        WHERE reminder.status = 'PENDING' AND owned_action.status = 'CONFIRMED' AND owned_action.skill = 'reminder.deliver'
+        WHERE reminder.status = 'PENDING' AND owned_action.status = 'CONFIRMED' AND owned_action.skill IN ('reminder.deliver','reminder.speak','reminder.ambient.speak')
         AND reminder.scheduledAt <= :now AND (:after IS NULL OR reminder.reminderId > :after)
         ORDER BY reminder.reminderId LIMIT :limit""")
     protected abstract fun confirmedDuePage(after: String?, now: Long, limit: Int): List<ReminderEntity>
@@ -69,23 +69,23 @@ abstract class OrionReminderScheduleDao {
     /** Caller commits confirmation and binding together in its admitted MAIN writer transaction. */
     @Transaction
     open fun bindDelivery(id: String, expectedVersion: Long, generation: Long, deliveryActionId: String, at: Long): ActionMutation {
-        return bindAuthorizedDelivery(id, expectedVersion, generation, deliveryActionId, at, DELIVERY_SKILL)
+        return bindAuthorizedDelivery(id, expectedVersion, generation, deliveryActionId, at, USER_DELIVERY_SKILLS)
     }
 
     /** Ambient commitments have one immutable generation and a distinct policy-issued authorization. */
     @Transaction
     open fun bindAmbientDelivery(id: String, deliveryActionId: String, at: Long): ActionMutation =
-        bindAuthorizedDelivery(id, 0, 1, deliveryActionId, at, AMBIENT_DELIVERY_SKILL)
+        bindAuthorizedDelivery(id, 0, 1, deliveryActionId, at, setOf(AMBIENT_DELIVERY_SKILL))
 
     private fun bindAuthorizedDelivery(id: String, expectedVersion: Long, generation: Long, deliveryActionId: String,
-        at: Long, skill: String): ActionMutation {
+        at: Long, allowedSkills: Set<String>): ActionMutation {
         validateBinding(id, expectedVersion, generation, deliveryActionId)
         val row = find(id) ?: return ActionMutation.NOT_FOUND
         if (row.version != expectedVersion || row.status != ReminderStatus.PENDING ||
             row.fireGeneration == Long.MAX_VALUE || generation != row.fireGeneration + 1) return ActionMutation.CONFLICT
         val owner = action(deliveryActionId) ?: return ActionMutation.CONFLICT
-        if (owner.skill != skill || owner.status != ActionStatus.CONFIRMED ||
-            (skill == AMBIENT_DELIVERY_SKILL && owner.requiresConfirmation)) return ActionMutation.CONFLICT
+        if (owner.skill !in allowedSkills || owner.status != ActionStatus.CONFIRMED ||
+            (owner.skill == AMBIENT_DELIVERY_SKILL && owner.requiresConfirmation)) return ActionMutation.CONFLICT
         ensureEventCapacity()
         if (bind(id, expectedVersion, row.fireGeneration, generation, deliveryActionId, at) != 1) return ActionMutation.CONFLICT
         insertEvent(event(row, "REMINDER_DELIVERY_CONFIRMED", at, owner.correlationId))
@@ -175,7 +175,7 @@ abstract class OrionReminderScheduleDao {
         val row = matching(id, expectedVersion, generation, deliveryActionId) ?: return conflictOrMissing(id)
         if (row.scheduledAt > at) return ActionMutation.CONFLICT
         val owner = action(deliveryActionId) ?: return ActionMutation.CONFLICT
-        if (owner.skill != DELIVERY_SKILL || owner.status != ActionStatus.SUCCEEDED) return ActionMutation.CONFLICT
+        if (owner.skill !in DELIVERY_SKILLS || owner.status != ActionStatus.SUCCEEDED) return ActionMutation.CONFLICT
         validateEvent(row, at, event)
         ensureEventCapacity()
         if (finish(id, expectedVersion, generation, deliveryActionId, at) != 1) return ActionMutation.CONFLICT
@@ -216,6 +216,7 @@ abstract class OrionReminderScheduleDao {
     companion object {
         const val DELIVERY_SKILL = "reminder.deliver"
         private const val AMBIENT_DELIVERY_SKILL = "reminder.ambient.speak"
-        private val DELIVERY_SKILLS = setOf(DELIVERY_SKILL, AMBIENT_DELIVERY_SKILL)
+        private val USER_DELIVERY_SKILLS = setOf(DELIVERY_SKILL, "reminder.speak")
+        private val DELIVERY_SKILLS = USER_DELIVERY_SKILLS + AMBIENT_DELIVERY_SKILL
     }
 }

@@ -22,7 +22,7 @@ internal class OrionReminderDeliveryRetention(private val db: OrionDatabase,
         check(db.inTransaction())
         require(keep.size in 1..31)
         val drafts = db.openHelper.readableDatabase.query("""SELECT actionId,version FROM orion_action_requests
-            WHERE skill='reminder.deliver' AND correlationId=? AND status IN ('PENDING','NEEDS_CONFIRMATION')
+            WHERE skill IN ('reminder.deliver','reminder.speak') AND correlationId=? AND status IN ('PENDING','NEEDS_CONFIRMATION')
             AND NOT EXISTS(SELECT 1 FROM orion_reminders WHERE deliveryActionId=orion_action_requests.actionId)
             ORDER BY actionId LIMIT 1001""", arrayOf(reminderId.toString())).use { cursor ->
             buildList { while (cursor.moveToNext()) add(UUID.fromString(cursor.getString(0)) to cursor.getLong(1)) }
@@ -32,7 +32,7 @@ internal class OrionReminderDeliveryRetention(private val db: OrionDatabase,
             if (actions.cancel(id, version).outcome != ActionStoreOutcome.APPLIED) return false
         }
         val current = db.openHelper.readableDatabase.query("""SELECT count(*) FROM orion_action_requests
-            WHERE skill='reminder.deliver' AND status IN ('PENDING','NEEDS_CONFIRMATION')""").use { it.moveToFirst(); it.getInt(0) }
+            WHERE skill IN ('reminder.deliver','reminder.speak') AND status IN ('PENDING','NEEDS_CONFIRMATION')""").use { it.moveToFirst(); it.getInt(0) }
         val additional = keep.count { db.actions().find(it.toString()) == null }
         return current + additional <= MAX_DRAFTS
     }
@@ -44,7 +44,7 @@ internal class OrionReminderDeliveryRetention(private val db: OrionDatabase,
             val now = clock.wallNow().toEpochMilli()
             val draftBefore = Math.subtractExact(now, Duration.ofDays(1).toMillis())
             val candidates = db.openHelper.readableDatabase.query("""SELECT actionId FROM orion_action_requests
-                WHERE skill='reminder.deliver' AND
+                WHERE skill IN ('reminder.deliver','reminder.speak','reminder.ambient.speak') AND
                 ((status='CONFIRMED' AND confirmationExpiresAt IS NOT NULL AND confirmationExpiresAt<=?) OR
                  (status IN ('PENDING','NEEDS_CONFIRMATION') AND createdAt<=?))
                 ORDER BY actionId LIMIT ?""", arrayOf<Any>(now, draftBefore, limit)).use { cursor ->

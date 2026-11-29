@@ -1,0 +1,23 @@
+Voz sintética em português brasileiro para a instrumentação de lembretes.
+
+As seis falas cotidianas e as duas respostas de confirmação foram sintetizadas localmente usando Piper pt_BR-faber-medium
+(INT8, Sherpa-ONNX). O cartão do modelo atribui o corpus de origem a
+OHF-Voice/voice-datasets sob CC0 e descreve o ajuste a partir da voz lessac.
+https://huggingface.co/rhasspy/piper-voices/tree/main/pt/pt_BR/faber/medium
+https://github.com/OHF-Voice/voice-datasets
+https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-pt_BR-faber-medium-int8.tar.bz2
+
+SHA-256 do peso ONNX
+ee093c2dff254412682496508241ff50ade0cd356288cce1ee1617532fa9fd63
+
+Os arquivos contêm PCM mono de 16 bits little-endian a 16 kHz. O checksum
+inclui a pausa sintética no início e no fim de cada turno.
+
+d0af42fe163ecd189d8174483d844d56ebb64767c36b9ac16ff7b5faa2697238  1-limpo.pcm
+b209af56b43d0ddb80b800c12cdeba310f2d211fbc8b8ff318ea9dd42325fb88  2-limpo.pcm
+c34be84fb4f8b56cec97bcd99a82878e5d0e0e02a045b27a7bc021f1c7a4f947  3-limpo.pcm
+1c0de61e02e5c1aa04bde72c7a66348ad7317769cb367833928e2e3b5e34bab6  4-limpo.pcm
+a5fb9cf776ab058b00819a418d89a5847eab0196af5f271b699017e3dc61b621  5-limpo.pcm
+f5b81ef94d8dfaa9e055bcaf45ca619151d3659aad92ed752f5fd051373d64ff  6-limpo.pcm
+bb80751d18e7b2f272db7c5b62ce19b93db74edde3a33cd846034ff9ed8fdb49  sim-horario.pcm
+65cd3d165fbcacad9d4d9ddb59f59830243282cca32ae8bd6671e71fa2c71d64  nao-horario.pcm

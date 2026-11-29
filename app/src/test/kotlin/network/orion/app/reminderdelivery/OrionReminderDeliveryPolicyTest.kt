@@ -12,6 +12,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OrionReminderDeliveryPolicyTest {
+    @Test fun spokenNoticeIsBoundToExactWordsAndCannotReuseNotificationConsent() {
+        val at = Instant.parse("2026-11-29T22:00:00Z")
+        val clock = WallClock { at.minusSeconds(30) }
+        val zone = java.time.ZoneId.of("America/Sao_Paulo")
+        val text = OrionReminderDeliveryPolicy.spokenText("Reunião", at, zone)
+        assertEquals("Lembrete das 19h. Reunião", text)
+        val preview = ReminderDeliveryPreview(UUID.randomUUID(), 0, 1, at, UUID.randomUUID(), 0, "",
+            network.orion.core.skills.metadata.reminders.OrionSpokenReminderDescriptor.POLICY_VERSION, text)
+        val binding = ActionConfirmationBinding(clock)
+        val request = OrionReminderDeliveryPolicy.normalized(preview)
+        assertEquals(text, OrionReminderDeliveryPolicy.boundSpokenText(preview.reminderId, 1, at, request.canonicalNormalizedArguments))
+        assertNull(OrionReminderDeliveryPolicy.boundSpokenText(preview.reminderId, 2, at, request.canonicalNormalizedArguments))
+        val receipt = binding.recordConfirmation(request, at.plusSeconds(60))
+        for (changed in listOf(preview.copy(spokenText = "Ir ao mercado"),
+            preview.copy(policyVersion = OrionDeliverReminderDescriptor.POLICY_VERSION, spokenText = null))) {
+            assertNotEquals(ConfirmationBindingResult.VALID_BINDING, binding.validate(OrionReminderDeliveryPolicy.normalized(changed), receipt))
+        }
+    }
+
+    @Test fun speechRespectsCurrentLocalQuietHoursAndFifteenMinuteWindow() {
+        val zone = java.time.ZoneId.of("America/Sao_Paulo")
+        val due = Instant.parse("2026-11-29T22:00:00Z")
+        assertFalse(OrionReminderDeliveryPolicy.maySpeak(due, due.minusMillis(1), zone))
+        assertTrue(OrionReminderDeliveryPolicy.maySpeak(due, due, zone))
+        assertTrue(OrionReminderDeliveryPolicy.maySpeak(due, due.plusSeconds(899), zone))
+        assertFalse(OrionReminderDeliveryPolicy.maySpeak(due, due.plusSeconds(900), zone))
+        for ((hour, permitted) in listOf(7 to false, 8 to true, 21 to true, 22 to false)) {
+            val local = due.atZone(zone).withHour(hour).toInstant()
+            assertEquals(permitted, OrionReminderDeliveryPolicy.maySpeak(local, local, zone))
+        }
+    }
+
     @Test fun futureConsentExpiresAtExactBoundAndEveryMaterialReferenceChangesBinding() {
         val id = UUID.randomUUID()
         val due = Instant.parse("2026-11-08T10:00:00Z")

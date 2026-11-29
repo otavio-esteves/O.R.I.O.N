@@ -45,6 +45,9 @@ class OrionAmbientReminderPreparationTest {
             val preparation = OrionAmbientReminderPreparation(db, encryption, clock, barrier)
             val prepared = barrier.whileOpen {
                 db.runInTransaction(java.util.concurrent.Callable {
+                    for (name in listOf("Ana", "Bia")) {
+                        assertNull(preparation.prepare(commitment.copy(title = "Reunião com a $name"), 1, UUID.randomUUID()))
+                    }
                     val id = preparation.prepare(commitment, 1, UUID.randomUUID())
                     assertEquals(id, preparation.prepare(commitment, 1, UUID.randomUUID()))
                     assertNull(preparation.prepare(commitment, 0, UUID.randomUUID()))

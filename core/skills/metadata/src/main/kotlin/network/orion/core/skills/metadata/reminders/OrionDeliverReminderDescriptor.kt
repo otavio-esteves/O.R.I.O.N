@@ -14,3 +14,11 @@ object OrionDeliverReminderDescriptor {
         setOf(POST_PERMISSION), false, ConfirmationPolicy.ALWAYS, false, 1,
     )
 }
+
+/** An explicit one-shot grant to speak the preview aloud, with a generic notification fallback. */
+object OrionSpokenReminderDescriptor {
+    const val NAME = "reminder.speak"
+    const val POLICY_VERSION = "reminder.speak.v1"
+    val value = OrionDeliverReminderDescriptor.value.copy(name = NAME,
+        sideEffectClass = SideEffectClass.EXTERNAL_IRREVERSIBLE, recoveryStrategy = RecoveryStrategy.NO_RETRY)
+}

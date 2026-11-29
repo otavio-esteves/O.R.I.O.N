@@ -405,7 +405,7 @@ internal fun OrionArchiveScreen(page: OrionArchivePage?, open: (String) -> Unit,
                 }
                 val description = when (tab) {
                     "Timers" -> "Contagem local. Alertas em segundo plano ainda não estão disponíveis."
-                    "Lembretes" -> "Lembretes ficam salvos. Ative e confirme um alerta único para receber uma notificação."
+                    "Lembretes" -> "Lembretes ficam salvos. Abra um lembrete para autorizar um aviso falado ou uma notificação."
                     "Memórias" -> "Guarde uma informação pessoal declarada por você. Nenhuma memória é inferida automaticamente."
                     else -> null
                 }
@@ -634,6 +634,11 @@ internal fun OrionArchiveDetail(record: OrionArchiveRecord?, loading: Boolean, o
                 if (receipt != null) {
                     Spacer(Modifier.height(18.dp))
                     Text("✓  $receipt", color = colors.secondary, fontSize = 14.sp)
+                    if (record.reminderVersion != null && entry.destination == "Lembretes") {
+                        Spacer(Modifier.height(8.dp))
+                        FileAction("Configurar aviso falado", sectionIcon(entry.destination),
+                            { open("ferramentas/Lembretes/$id") }, primary = true)
+                    }
                 }
                 Spacer(Modifier.height(29.dp))
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {

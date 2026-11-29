@@ -5,6 +5,8 @@ import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import network.orion.app.reminderdelivery.OrionReminderDeliveryPipeline
 import network.orion.core.actions.ActionStatus
 import network.orion.core.health.CoreReadiness
@@ -37,6 +39,7 @@ internal class OrionSchedulingCoordinator(
     private val delivery: OrionReminderDeliveryPipeline,
     private val alarms: OrionReminderAlarmPort,
     private val exactCapability: ExactAlarmCapability = ExactAlarmCapability { ExactAlarmAvailability.UNAVAILABLE },
+    private val core: Mutex = Mutex(),
 ) {
     private val store = OrionDurableIngressStore(db, encryption, clock, barrier, LocalIngressConsumer { input ->
         val persisted = db.ingress().find(input.ingressId.toString())
@@ -160,10 +163,11 @@ internal class OrionSchedulingCoordinator(
     }
 
     /** Atomic next-binding advancement has committed; install its derived artifact immediately. */
-    private fun afterPosted(previous: ReminderEntity, generation: Long): Boolean {
+    private suspend fun afterPosted(previous: ReminderEntity, generation: Long): Boolean = core.withLock {
+        if (!barrier.isOpen()) return@withLock false
         val cancelled = alarms.cancel(token(previous, generation))
-        val next = db.reminderSchedules().find(previous.reminderId) ?: return cancelled
-        return if (next.status == ReminderStatus.PENDING && next.fireGeneration != generation)
+        val next = db.reminderSchedules().find(previous.reminderId) ?: return@withLock cancelled
+        if (next.status == ReminderStatus.PENDING && next.fireGeneration != generation)
             registerRow(next, includeDue = true) && cancelled else cancelled
     }
 
@@ -180,7 +184,7 @@ internal class OrionSchedulingCoordinator(
     }
 
     /** Exact-alarm delivery does not wait for deferrable WorkManager execution. */
-    fun deliverAcceptedAlarm(reminderId: UUID, generation: Long): ReminderDeliveryOutcome {
+    suspend fun deliverAcceptedAlarm(reminderId: UUID, generation: Long): ReminderDeliveryOutcome {
         if (!barrier.isOpen() || db.inTransaction() || Thread.holdsLock(barrier)) return ReminderDeliveryOutcome.UNAVAILABLE
         ingress.drain(100)
         val row = db.reminderSchedules().find(reminderId.toString()) ?: return ReminderDeliveryOutcome.REJECTED

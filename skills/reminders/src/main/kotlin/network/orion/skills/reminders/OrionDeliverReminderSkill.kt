@@ -3,7 +3,10 @@ package network.orion.skills.reminders
 import java.time.Instant
 import java.util.UUID
 import network.orion.core.model.OrionIntent
+import network.orion.core.skills.metadata.SkillDescriptor
 import network.orion.core.skills.metadata.reminders.OrionDeliverReminderDescriptor
+import network.orion.core.skills.metadata.reminders.OrionSpokenReminderDescriptor
+import network.orion.core.skills.metadata.reminders.OrionAmbientReminderDescriptor
 import network.orion.skills.api.*
 
 /** Validated references identify the exact one-shot occurrence; they are never consent or execution authority. */
@@ -26,8 +29,14 @@ fun interface OrionOwnedReminderDelivery {
     fun deliver(reminder: ValidatedReminderDelivery, owner: SkillContext): ReminderDeliveryEffectResult
 }
 
-class OrionDeliverReminderSkill(private val delivery: OrionOwnedReminderDelivery) : OrionSkill {
-    override val descriptor get() = OrionDeliverReminderDescriptor.value
+class OrionDeliverReminderSkill(
+    override val descriptor: SkillDescriptor = OrionDeliverReminderDescriptor.value,
+    private val delivery: OrionOwnedReminderDelivery,
+) : OrionSkill {
+    init {
+        require(descriptor in setOf(OrionDeliverReminderDescriptor.value, OrionSpokenReminderDescriptor.value,
+            OrionAmbientReminderDescriptor.value))
+    }
     override fun canHandle(intent: OrionIntent<*>) = intent.intentType == descriptor.name && intent.arguments is ValidatedReminderDelivery
     fun executeOwned(intent: OrionIntent<*>, context: SkillContext): ReminderDeliveryEffectResult =
         if (!canHandle(intent)) ReminderDeliveryEffectResult.NOT_OWNED

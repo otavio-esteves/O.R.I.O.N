@@ -62,4 +62,28 @@ class OrionAmbientListeningTest {
         }
         assertFalse(priority.interactive.value)
     }
+
+    @Test fun aReminderCannotStartAfterAPushToTalkTurnHasReservedTheMicrophone() = runBlocking {
+        val priority = OrionAmbientAudioPriority
+        priority.beginInteractive().use {
+            assertNull(priority.tryReserveReminder { error("No reminder owns playback") })
+        }
+        checkNotNull(priority.tryReserveReminder {}).close()
+        assertFalse(priority.interactive.value)
+    }
+
+    @Test fun aPushToTalkTurnInterruptsTheReminderAndWaitsUntilPlaybackStops() = runBlocking {
+        val priority = OrionAmbientAudioPriority
+        var interrupted = false
+        val reading = checkNotNull(priority.tryReserveReminder { interrupted = true })
+        val voice = async(start = CoroutineStart.UNDISPATCHED) { priority.beginInteractive() }
+        try {
+            assertTrue(interrupted)
+            assertFalse(voice.isCompleted)
+            assertFalse(priority.beginDecode(4L))
+            assertNull(priority.tryReserveReminder {})
+        } finally { reading.close() }
+        withTimeout(1_000) { voice.await() }.use { assertTrue(priority.interactive.value) }
+        assertFalse(priority.interactive.value)
+    }
 }

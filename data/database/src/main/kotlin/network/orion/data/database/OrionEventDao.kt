@@ -15,6 +15,14 @@ abstract class OrionEventDao {
     @Query("SELECT count(*) FROM orion_domain_event_outbox")
     abstract fun count(): Int
 
+    @Query("SELECT count(*) FROM orion_domain_event_outbox WHERE eventType IN ('REMINDER_SPEECH_FALLBACK','REMINDER_SPEECH_SUPPRESSED') AND occurredAt BETWEEN :since AND :now")
+    abstract fun reminderSpeechFallbacks(since: Long, now: Long): Int
+
+    @Query("""SELECT eventType FROM orion_domain_event_outbox
+        WHERE eventType IN ('REMINDER_SPOKEN','REMINDER_SPEECH_FALLBACK') AND occurredAt BETWEEN :since AND :now
+        ORDER BY occurredAt DESC, rowid DESC LIMIT 1""")
+    abstract fun latestReminderAudioOutcome(since: Long, now: Long): String?
+
     @Query("SELECT * FROM orion_domain_event_outbox WHERE status = 'PENDING' AND nextAttemptAt <= :now ORDER BY nextAttemptAt, eventId LIMIT :limit")
     protected abstract fun queryDue(now: Long, limit: Int): List<DomainEventOutboxEntity>
 
@@ -105,6 +113,9 @@ abstract class OrionEventDao {
     }
 
     companion object {
+        const val REMINDER_SPOKEN = "REMINDER_SPOKEN"
+        const val REMINDER_SPEECH_SUPPRESSED = "REMINDER_SPEECH_SUPPRESSED"
+        const val REMINDER_SPEECH_FALLBACK = "REMINDER_SPEECH_FALLBACK"
         const val PERSONALIZATION_REVOKED = "SENTINEL_PERSONALIZATION_REVOKED"
     }
 }

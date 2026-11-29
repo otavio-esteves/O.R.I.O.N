@@ -138,12 +138,16 @@ jobs:
       - name: Initialize an explicit not-run report
         run: |
           mkdir -p "$RUNNER_TEMP/orion-chat-ui"
-          printf '%s\n' '{"environment":"ANDROID_EMULATOR","result":"NOT_RUN","reason":"EMULATOR_OR_RUNNER_NOT_STARTED","expected":9,"started":0,"passed":0,"failed":0,"skipped":0}' > "$RUNNER_TEMP/orion-chat-ui/summary.json"
+          printf '%s\n' '{"environment":"ANDROID_EMULATOR","result":"NOT_RUN","reason":"EMULATOR_OR_RUNNER_NOT_STARTED","expected":11,"started":0,"passed":0,"failed":0,"skipped":0}' > "$RUNNER_TEMP/orion-chat-ui/summary.json"
       - name: Enable KVM on the disposable host runner
         run: |
           printf '%s\n' 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-orion-chat-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+      - name: Verify offline Portuguese synthesis fixture for the disposable emulator
+        run: |
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/espeak.apk" https://github.com/espeak-ng/espeak-ng/releases/download/1.52.0/espeak-1.52.0-signed.apk
+          echo "741b46abf84d843f9b0cce80136f60ffee9b9fe591601b9701aa2a9ff99c9ddf  $RUNNER_TEMP/espeak.apk" | sha256sum --check --strict
       - name: Execute Android software and recovery suites on the host
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
@@ -175,6 +179,17 @@ jobs:
             python3 scripts/android/verify-installed-upgrade.py --adb "$ANDROID_HOME/platform-tools/adb" --serial emulator-5554 --environment ANDROID_EMULATOR --previous-apk "$RUNNER_TEMP/orion-upgrade-apks/app-debug.apk" --previous-test-apk "$RUNNER_TEMP/orion-upgrade-apks/app-debug-androidTest.apk" --apk-dir "$RUNNER_TEMP/orion-chat-apks" --evidence-dir "$RUNNER_TEMP/orion-f8-upgrade"
             python3 scripts/android/verify-transaction-process-death.py --adb "$ANDROID_HOME/platform-tools/adb" --serial emulator-5554 --environment ANDROID_EMULATOR --scenario sentinel_delivery --apk-dir "$RUNNER_TEMP/orion-chat-apks" --evidence-dir "$RUNNER_TEMP/orion-f8-death"
             python3 scripts/android/verify-voice-process-recovery.py --adb "$ANDROID_HOME/platform-tools/adb" --serial emulator-5554 --avd-name "$ORION_CHAT_AVD" --apk "$RUNNER_TEMP/orion-chat-apks/app-debug.apk" --report "$RUNNER_TEMP/orion-f9/voice-processes.json"
+            adb -s emulator-5554 uninstall network.orion.test
+            adb -s emulator-5554 uninstall network.orion
+            adb -s emulator-5554 install -R "$RUNNER_TEMP/espeak.apk"
+            adb -s emulator-5554 shell am start -W -a android.speech.tts.engine.INSTALL_TTS_DATA -p com.reecedunn.espeak
+            timeout 60s adb -s emulator-5554 shell 'until dumpsys activity broadcast-stats | grep -Fq "com.reecedunn.espeak.LANGUAGES_UPDATED:"; do sleep 1; done'
+            adb -s emulator-5554 shell settings put secure tts_default_synth com.reecedunn.espeak
+            adb -s emulator-5554 shell am force-stop com.reecedunn.espeak
+            adb -s emulator-5554 shell settings put global auto_time 0
+            adb -s emulator-5554 shell cmd alarm set-timezone UTC
+            adb -s emulator-5554 shell cmd alarm set-time 1796047220000
+            python3 scripts/android/verify-chat-ui.py --adb "$ANDROID_HOME/platform-tools/adb" --serial emulator-5554 --avd-name "$ORION_CHAT_AVD" --apk-dir "$RUNNER_TEMP/orion-chat-apks" --report-dir "$RUNNER_TEMP/orion-spoken" --suite spoken
       - name: Remove only this job's AVD
         if: always()
         run: |
@@ -200,6 +215,8 @@ jobs:
             ${{ runner.temp }}/orion-f9/summary.json
             ${{ runner.temp }}/orion-f9/junit.xml
             ${{ runner.temp }}/orion-f9/voice-processes.json
+            ${{ runner.temp }}/orion-spoken/summary.json
+            ${{ runner.temp }}/orion-spoken/junit.xml
             ${{ runner.temp }}/orion-f10/summary.json
             ${{ runner.temp }}/orion-f10/junit.xml
             ${{ runner.temp }}/orion-f10-role/*.json

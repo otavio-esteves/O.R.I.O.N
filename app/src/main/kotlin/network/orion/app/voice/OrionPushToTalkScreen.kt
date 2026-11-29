@@ -64,11 +64,11 @@ internal fun OrionPushToTalkScreen(
     openTasks: () -> Unit,
     openReminders: () -> Unit,
     openHistory: () -> Unit,
-    openWriting: (String?) -> Unit = {},
+    openWriting: (String?, OrionReminderDialogue) -> Unit = { _, _ -> },
     startWithVoice: Boolean = false,
     onVoiceStartHandled: () -> Unit = {},
     onCancel: () -> Unit = {},
-    onSubmitReview: (String) -> Unit = { openWriting(it) },
+    onSubmitReview: (String, OrionReminderDialogue) -> Unit = openWriting,
 ) {
     val context = LocalContext.current
     val view = LocalView.current
@@ -234,10 +234,11 @@ internal fun OrionPushToTalkScreen(
             cancel = { controller.close(); onCancel() },
             write = {
                 val draft = transcript?.takeIf { state == OrionVoiceSessionState.CORE_UNAVAILABLE || state == OrionVoiceSessionState.FAILED }
+                val dialogue = controller.writingDialogue(editingTranscript = draft != null)
                 controller.close()
-                openWriting(draft)
+                openWriting(draft, dialogue)
             },
-            submit = onSubmitReview,
+            submit = { onSubmitReview(it, controller.writingDialogue(editingTranscript = true)) },
             review = { if (reminder != null) reviewReminder() else openTasks() },
             reviewBusy = reviewingReminder,
         )
@@ -331,11 +332,13 @@ internal fun OrionPushToTalkScreen(
             Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text("Sua fala", color = colors.onSurfaceVariant, style = typography.labelMedium)
                 Text(text, style = typography.bodyLarge)
-                OutlinedButton(onClick = { openWriting(text) }, enabled = !busy, shape = MaterialTheme.shapes.small) { Text(if (confirm || reminder != null) "Usar como rascunho" else "Ajustar por escrito") }
+                OutlinedButton(onClick = { openWriting(text, controller.writingDialogue(editingTranscript = true)) },
+                    enabled = !busy, shape = MaterialTheme.shapes.small) { Text(if (confirm || reminder != null) "Usar como rascunho" else "Ajustar por escrito") }
             }
         }
         if (transcript == null && !busy) {
-            OutlinedButton(onClick = { openWriting(null) }, shape = MaterialTheme.shapes.small) { Text("Escrever") }
+            OutlinedButton(onClick = { openWriting(null, controller.writingDialogue(editingTranscript = false)) },
+                shape = MaterialTheme.shapes.small) { Text("Escrever") }
         }
         reply?.let { text ->
             Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -430,6 +433,8 @@ internal class OrionPushToTalkController(
     val transcript = mutableTranscript.asStateFlow()
     private val mutableReminder = MutableStateFlow<OrionSpokenReminder?>(null)
     val reminder = mutableReminder.asStateFlow()
+    private val reminderDialogue = OrionReminderDialogue()
+    private var beforeTranscript = reminderDialogue.fork()
     private val mutableConversation = MutableStateFlow(false)
     val conversation = mutableConversation.asStateFlow()
     private var active: Session? = null
@@ -443,6 +448,7 @@ internal class OrionPushToTalkController(
     private fun beginTurn() {
         val session = Session(UUID.randomUUID())
         active = session
+        beforeTranscript = reminderDialogue.fork()
         mutableVolume.value = 0f
         mutableTranscript.value = null
         mutableReminder.value = null
@@ -458,7 +464,7 @@ internal class OrionPushToTalkController(
     }
 
     private fun startBoundTurn(session: Session) {
-        transcriptPreview.watch(session.sessionId, mutableTranscript, mutableReminder)
+        transcriptPreview.watch(session.sessionId, mutableTranscript, mutableReminder, reminderDialogue)
         session.bound = try {
             app.bindService(Intent(app, OrionVoiceControlService::class.java), session, Context.BIND_AUTO_CREATE)
         } catch (_: SecurityException) { false }
@@ -478,11 +484,16 @@ internal class OrionPushToTalkController(
         try { session.remote?.finishCapture(MAJOR, session.id) } catch (_: RemoteException) { session.fail() }
     }
 
+    fun writingDialogue(editingTranscript: Boolean): OrionReminderDialogue =
+        if (editingTranscript) beforeTranscript.fork() else reminderDialogue.fork()
+
     fun close() {
         mutableConversation.value = false
         active?.release()
         mutableTranscript.value = null
         mutableReminder.value = null
+        reminderDialogue.clear()
+        beforeTranscript.clear()
     }
 
     private inner class Session(val sessionId: UUID) : ServiceConnection {

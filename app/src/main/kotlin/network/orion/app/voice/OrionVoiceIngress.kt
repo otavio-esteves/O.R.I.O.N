@@ -5,6 +5,7 @@ import network.orion.app.tasks.OrionTaskTransactionBlocked
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
@@ -49,7 +50,7 @@ internal class OrionVoiceIngress(
     private var processingId: UUID? = null
 
     private class ReadWork(val request: VoiceUtteranceRequest, val route: OrionIntentRoute,
-        val reminder: OrionSpokenReminder?, val allowInference: Boolean)
+        val allowInference: Boolean, val watched: Boolean)
 
     private class ReadTurn(val fingerprint: ByteArray, val acceptedAt: TimeMark, var work: ReadWork?) {
         var reply: List<VoiceCoreResponse>? = null
@@ -100,7 +101,8 @@ internal class OrionVoiceIngress(
             if (readTurns.size >= MAX_READ_TURNS) return OrionVoiceAdmission.CORE_UNAVAILABLE
 
             val ready = readyForReads()
-            val work = ReadWork(request, route, spokenReminder(request.sessionId, request.text, request.capturedAt), allowInference = ready)
+            val work = ReadWork(request, route, allowInference = ready,
+                watched = transcriptPreview?.watchesReminders(request.sessionId) == true)
             readTurns[id] = ReadTurn(fingerprint(bytes), timeSource.markNow(), work)
             if (ready) OrionVoiceAdmission.ACCEPTED else OrionVoiceAdmission.QUEUED_DURING_RECOVERY
         } finally { bytes.fill(0) }
@@ -126,13 +128,18 @@ internal class OrionVoiceIngress(
             val work = turn.work ?: continue
             val live = barrier.whileOpen {
                 if (!readyForReads() || !storageReadable()) return@whileOpen null
-                if (work.allowInference && work.reminder == null && work.route is OrionIntentRoute.CognitiveCandidate &&
+                if (work.watched && transcriptPreview?.watchesReminders(work.request.sessionId) != true) {
+                    stopRead(id, turn, OrionVoiceTerminalState.CANCELLED)
+                    return@whileOpen null
+                }
+                val reminder = spokenReminder(work.request.sessionId, work.request.text, work.request.capturedAt)
+                if (work.allowInference && reminder == null && work.route is OrionIntentRoute.CognitiveCandidate &&
                     conversationScope != null && question == null) {
                     turn.work = null
                     LiveQuestion(id, turn).also { question = it }
                 } else {
                     turn.reply = try {
-                        checkNotNull(replyToRead(id, work.route, work.request.sessionId, work.reminder))
+                        checkNotNull(replyToRead(id, work.route, work.request.sessionId, reminder))
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: RuntimeException) {
@@ -267,10 +274,15 @@ internal class OrionVoiceIngress(
         return LocalIngressDisposition.CONSUMED
     }
 
-    private fun replyToRead(id: UUID, route: OrionIntentRoute, sessionId: UUID, reminder: OrionSpokenReminder?): List<VoiceCoreResponse>? {
-        val text = if (reminder != null) {
-            if (transcriptPreview?.publishReminder(sessionId, reminder) == true) "Confira o lembrete na tela."
-            else "Abra Voz e repita o pedido de lembrete."
+    private fun replyToRead(id: UUID, route: OrionIntentRoute, sessionId: UUID, reminder: OrionReminderTurn?): List<VoiceCoreResponse>? {
+        val text = if (reminder is OrionReminderQuestion) {
+            reminder.question
+        } else if (reminder == OrionReminderTimeDeclined) {
+            "Certo. Descartei esse horário."
+        } else if (reminder is OrionSpokenReminder) {
+            if (transcriptPreview?.publishReminder(sessionId, reminder) == true) {
+                reminder.reviewMessage
+            } else "Abra Voz e repita o pedido de lembrete."
         } else when (route) {
             is OrionIntentRoute.BatteryQuery -> battery()?.let { "Bateria em $it por cento." } ?: "Bateria indisponível."
             is OrionIntentRoute.TaskList -> "Você tem ${taskCount()} tarefas abertas."
@@ -283,9 +295,8 @@ internal class OrionVoiceIngress(
         return success(id, text, false)
     }
 
-    private fun spokenReminder(sessionId: UUID, text: String, capturedAt: Instant): OrionSpokenReminder? =
-        if (transcriptPreview?.watchesReminders(sessionId) == true)
-            OrionSpokenReminder.parseForReview(text, capturedAt, java.time.ZoneId.systemDefault()) else null
+    private fun spokenReminder(sessionId: UUID, text: String, capturedAt: Instant): OrionReminderTurn? =
+        transcriptPreview?.interpretReminder(sessionId, text, capturedAt, ZoneId.systemDefault())
 
     private fun encode(request: VoiceUtteranceRequest): ByteArray = ByteArrayOutputStream().also { buffer ->
         DataOutputStream(buffer).use {

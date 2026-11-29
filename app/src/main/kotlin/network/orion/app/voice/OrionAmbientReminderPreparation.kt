@@ -34,10 +34,11 @@ internal class OrionAmbientReminderPreparation(
         check(database.inTransaction() && Thread.holdsLock(barrier) && barrier.isOpen())
         val now = clock.wallNow()
         if (authorizationRevision <= 0 || commitment.noticeAt <= now || commitment.startsAt > now.plus(Duration.ofDays(2))) return null
+        // The v1 binding does not represent participants, custom titles or notices at the event time.
+        if (commitment.title != commitment.kind.label || commitment.noticeAt >= commitment.startsAt) return null
 
         // Same normalized commitment, including retransmission with a different IPC id, retains one authorization.
-        val fields = "${commitment.kind.name}|${commitment.startsAt.toEpochMilli()}|${commitment.zone.id}"
-        val key = UUID.nameUUIDFromBytes("orion_ambient_reminder|$fields".toByteArray())
+        val key = commitmentKey(commitment)
         val target = "orion_ambient_reminder/$authorizationRevision"
         val previous = database.actions().findByKey(descriptor.name, key.toString())
         if (previous != null) {
@@ -47,10 +48,7 @@ internal class OrionAmbientReminderPreparation(
         }
         if (database.events().count() >= 9_998) return null
         val id = UUID.randomUUID()
-        val request = NormalizedActionRequest(id, descriptor.name, "$id|1|$fields",
-            target, descriptor.authorizationLevel, descriptor.argumentSchemaVersion,
-            descriptor.sideEffectClass, descriptor.recoveryStrategy, descriptor.idempotencyMode,
-            OrionAmbientReminderDescriptor.POLICY_VERSION)
+        val request = normalized(id, commitment, authorizationRevision)
         val registered = actions.register(request, idempotency, key.toString(), correlationId, Sensitivity.SENSITIVE,
             requiresConfirmation = false)
         check(registered.outcome == ActionStoreOutcome.REGISTERED && registered.actionId == id)
@@ -65,6 +63,22 @@ internal class OrionAmbientReminderPreparation(
         }
         check(database.reminderSchedules().bindAmbientDelivery(id.toString(), id.toString(), now.toEpochMilli()) == ActionMutation.APPLIED)
         return id
+    }
+
+    companion object {
+        private fun fields(commitment: OrionAmbientCommitment) =
+            "${commitment.kind.name}|${commitment.startsAt.toEpochMilli()}|${commitment.zone.id}"
+
+        fun commitmentKey(commitment: OrionAmbientCommitment): UUID =
+            UUID.nameUUIDFromBytes("orion_ambient_reminder|${fields(commitment)}".toByteArray())
+
+        fun normalized(id: UUID, commitment: OrionAmbientCommitment, revision: Long): NormalizedActionRequest {
+            val descriptor = OrionAmbientReminderDescriptor.value
+            return NormalizedActionRequest(id, descriptor.name, "$id|1|${fields(commitment)}",
+                "orion_ambient_reminder/$revision", descriptor.authorizationLevel, descriptor.argumentSchemaVersion,
+                descriptor.sideEffectClass, descriptor.recoveryStrategy, descriptor.idempotencyMode,
+                OrionAmbientReminderDescriptor.POLICY_VERSION)
+        }
     }
 
     private val idempotency = IdempotencyKeyPolicy("MAIN_AMBIENT", descriptor.name, Duration.ofDays(90),

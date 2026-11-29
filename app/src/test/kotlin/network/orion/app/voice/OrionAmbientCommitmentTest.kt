@@ -8,6 +8,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OrionAmbientCommitmentTest {
+    @Test fun sameTimeMeetingsWithDifferentParticipantsRetainTheirNamesForReviewOnly() {
+        val now = Instant.parse("2026-11-28T13:00:00Z")
+        for (participant in listOf("Ana", "Bia")) {
+            val phrase = "Tenho uma reunião com a $participant amanhã às 19h."
+            assertNull(OrionAmbientCommitment.parse(phrase, now, saoPaulo))
+            val reviewed = checkNotNull(OrionAmbientCommitment.parseForReview(phrase, now, saoPaulo))
+            assertEquals("Reunião com a $participant", reviewed.title)
+        }
+    }
+
     @Test fun offersAnExactReviewForTheMeetingEvenWithinTheLastHour() {
         val captured = Instant.parse("2026-11-28T13:37:00Z")
         for (spoken in listOf(
@@ -52,7 +62,7 @@ class OrionAmbientCommitmentTest {
         val trace = UUID.randomUUID()
         val meeting = checkNotNull(OrionAmbientCommitment.parseForReview("Tenho uma reunião meio dia", now, saoPaulo))
         assertTrue(preview.offer(meeting, now, observationId, trace))
-        val expected = meeting.prepareReview(observationId, trace)
+        val expected = meeting.prepareReview(observationId, trace, now)
         assertEquals(expected, preview.draft.value)
         assertTrue(preview.isCurrent(expected))
         assertFalse(preview.offer(meeting, now, UUID.randomUUID(), trace))
@@ -64,6 +74,24 @@ class OrionAmbientCommitmentTest {
         now = expected.scheduledAt
         assertFalse(preview.isCurrent(expected))
         assertFalse(preview.offer(meeting, now, UUID.randomUUID(), trace))
+    }
+
+    @Test fun advanceNoticeAndHistoryDeriveTheSameReviewAndRejectItsExpiredTime() {
+        val captured = Instant.parse("2026-11-29T18:00:00Z")
+        var now = captured
+        val review = OrionAmbientReminderReview(WallClock { now })
+        val statement = "Tenho uma reunião às 19h"
+        val meeting = checkNotNull(OrionAmbientCommitment.parseForReview(statement, captured, saoPaulo))
+        val id = UUID.randomUUID()
+        val trace = UUID.randomUUID()
+        assertTrue(review.offer(meeting, captured, id, trace))
+        val expected = meeting.prepareReview(id, trace, captured)
+        assertEquals("Reunião às 19h", expected.title)
+        assertEquals(Instant.parse("2026-11-29T21:00:00Z"), expected.scheduledAt)
+        assertEquals(expected, review.draft.value)
+        now = expected.scheduledAt
+        assertFalse(review.isCurrent(expected))
+        assertFalse(OrionAmbientReminderReview(WallClock { now }).offer(meeting, captured, id, trace))
     }
 
     @Test fun spontaneousMeetingSchedulesSpokenNoticeAnHourEarlier() {

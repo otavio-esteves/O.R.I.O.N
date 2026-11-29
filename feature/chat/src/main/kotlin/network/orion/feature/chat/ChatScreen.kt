@@ -8,6 +8,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -90,6 +92,9 @@ fun ChatScreen(
     fun send() {
         if (oversizedEditRejected) return
         if (!state.busy && OrionChatInputPolicy.validate(input) == null && onPrepareDraft(input)) {
+            revealResult = true
+            editorVersion++
+            inputError = null
             input = ""
             onDraftChanged("")
             focus.clearFocus()
@@ -351,6 +356,17 @@ fun ChatScreen(
                                     color = colors.onSurfaceVariant,
                                 )
                             }
+                        inputError?.let { message ->
+                            val errorLocation = remember { BringIntoViewRequester() }
+                            Text(
+                                message,
+                                Modifier.testTag("orion_chat_input_error")
+                                    .bringIntoViewRequester(errorLocation)
+                                    .semantics { liveRegion = LiveRegionMode.Polite },
+                                color = colors.error,
+                            )
+                            LaunchedEffect(message) { errorLocation.bringIntoView() }
+                        }
                         Spacer(Modifier.height(if (short) 10.dp else 18.dp))
                         Row(
                             Modifier.fillMaxWidth()
@@ -431,13 +447,6 @@ fun ChatScreen(
                                 primary = true,
                                 enabled =
                                     input.isNotBlank() && !state.busy && !oversizedEditRejected,
-                            )
-                        }
-                        inputError?.let {
-                            Text(
-                                it,
-                                Modifier.testTag("orion_chat_input_error"),
-                                color = colors.error,
                             )
                         }
                         if (oversizedEditRejected && OrionChatInputPolicy.validate(input) == null)

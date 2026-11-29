@@ -76,6 +76,7 @@ fun DiagnosticsScreen(report: OrionHealthReport, databaseSchemaVersion: Int?, ta
         }
         scheduling?.let { q ->
             Text("Agendamento", style = MaterialTheme.typography.titleMedium)
+            if (q.speechFallbacksLastDay > 0) Text("Avisos falados entregues por notificação nas últimas 24 h: ${q.speechFallbacksLastDay}")
             Text("Lembretes pendentes: ${q.pendingReminders}")
             Text("Entrega aproximada: ${q.approximateReminders}")
             Text("Eventos para revisão: ${q.deadLetterEvents}")
