@@ -137,6 +137,7 @@ F9_SELECTED = {
     },
     'network.orion.app.reminderdelivery.OrionReminderDeliveryPipelineTest': {
         'confirmedMeetingAndErrandAreSpokenOnceAtTheirTime',
+        'secondAlarmCanCompleteWhileMaintenanceAwaitsSpeech',
         'unavailableAudioQuietHoursAndLateArrivalFallBackToText',
         'attributedMeetingSpeaksAtSixExactlyOnceWhileGrantIsCurrent',
         'productionDefaultWithoutQualifiedProviderCannotSpeakAttributedFixture',

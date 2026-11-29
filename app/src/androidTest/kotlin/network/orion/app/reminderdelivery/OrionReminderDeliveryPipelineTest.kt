@@ -8,8 +8,17 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeout
+import network.orion.app.OrionMaintenancePasses
 import network.orion.app.chat.OrionWrittenDraft
 import network.orion.app.chat.parseWrittenDraft
 import network.orion.app.notifications.*
@@ -112,10 +121,10 @@ class OrionReminderDeliveryPipelineTest {
         gateway = pipeline.gateway(channel)
     }
     @After fun close() { channel.close(); db.close(); context.deleteDatabase(name) }
-    private fun create(): UUID {
+    private fun create(at: Instant = wall.plusSeconds(60)): UUID {
         val id = UUID.randomUUID()
         OrionReminderStore(db, encryption, clock).create(id, byteArrayOf(1), Sensitivity.SENSITIVE,
-            wall.plusSeconds(60), ZoneOffset.UTC, UUID.randomUUID())
+            at, ZoneOffset.UTC, UUID.randomUUID())
         return id
     }
     private suspend fun enable(id: UUID): ReminderDeliveryPreview {
@@ -173,17 +182,7 @@ class OrionReminderDeliveryPipelineTest {
         barrier.beginRecovery()
         db.close()
         open()
-        val cursors = object : OrionReconciliationCursors {
-            override suspend fun read(name: String): String? = null
-            override suspend fun write(name: String, cursor: String?) = Unit
-        }
-        val alarms = object : OrionReminderAlarmPort {
-            override fun schedule(token: OrionAlarmToken, triggerAt: Instant, requirements: AlarmRequirements) =
-                AlarmRegistrationResult.Unavailable
-            override fun cancel(token: OrionAlarmToken) = true
-        }
-        val coordinator = OrionSchedulingCoordinator(db, encryption, clock, barrier, { CoreReadiness.DEGRADED_SAFE },
-            { true }, cursors, pipeline, alarms)
+        val coordinator = coordinator()
         for (preview in authorized) {
             wall = preview.scheduledAt
             assertNotNull(coordinator.acceptAlarm(preview.reminderId, preview.generation))
@@ -196,6 +195,57 @@ class OrionReminderDeliveryPipelineTest {
         assertEquals(listOf(Instant.parse("2026-11-07T21:00:00Z"), Instant.parse("2026-11-07T21:30:00Z")),
             authorized.map { it.scheduledAt })
         assertEquals(0, invocations)
+    }
+
+    private fun coordinator(core: Mutex = Mutex()): OrionSchedulingCoordinator {
+        val cursors = object : OrionReconciliationCursors {
+            override suspend fun read(name: String): String? = null
+            override suspend fun write(name: String, cursor: String?) = Unit
+        }
+        val alarms = object : OrionReminderAlarmPort {
+            override fun schedule(token: OrionAlarmToken, triggerAt: Instant, requirements: AlarmRequirements) =
+                AlarmRegistrationResult.Unavailable
+            override fun cancel(token: OrionAlarmToken) = true
+        }
+        return OrionSchedulingCoordinator(db, encryption, clock, barrier, { CoreReadiness.DEGRADED_SAFE },
+            { true }, cursors, pipeline, alarms, core = core)
+    }
+
+    @Test fun secondAlarmCanCompleteWhileMaintenanceAwaitsSpeech() = runBlocking {
+        val first = reviewSpeech("Consulta", wall.plusSeconds(60))
+        val next = enable(create(wall.plusSeconds(120)))
+        val core = Mutex()
+        val coordinator = coordinator(core)
+        val maintenance = OrionMaintenancePasses(core)
+        val speaking = CompletableDeferred<Unit>()
+        val release = CountDownLatch(1)
+        beforeSpeech = {
+            speaking.complete(Unit)
+            check(release.await(15, TimeUnit.SECONDS))
+        }
+        wall = first.scheduledAt
+        val pass = async(Dispatchers.IO) {
+            maintenance.run({ coordinator }, { it.deliverDue() }) { _, result -> result.healthy }
+        }
+        try {
+            withTimeout(5_000) {
+                speaking.await()
+                wall = next.scheduledAt
+                core.withLock {
+                    assertEquals(ActionStatus.RUNNING, db.actions().find(first.actionId.toString())?.status)
+                    assertNotNull(coordinator.acceptAlarm(next.reminderId, next.generation))
+                }
+                assertEquals(ReminderDeliveryOutcome.POSTED, coordinator.deliverAcceptedAlarm(next.reminderId, next.generation))
+                assertEquals(ReminderStatus.FIRED, db.reminders().find(next.reminderId.toString())?.status)
+                assertFalse(pass.isCompleted)
+            }
+        } finally {
+            release.countDown()
+        }
+        assertTrue(pass.await())
+        assertEquals(ActionStatus.SUCCEEDED, db.actions().find(first.actionId.toString())?.status)
+        assertEquals(listOf(first.spokenText), spoken)
+        assertEquals(1, invocations)
     }
 
     @Test fun unavailableAudioQuietHoursAndLateArrivalFallBackToText() = runBlocking {

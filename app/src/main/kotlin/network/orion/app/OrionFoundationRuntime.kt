@@ -67,6 +67,7 @@ import network.orion.core.resources.UnavailableResourceGovernor
 import network.orion.core.security.*
 import network.orion.core.time.AndroidOrionClock
 import network.orion.data.database.OrionDatabase
+import network.orion.data.database.RetentionResult
 import network.orion.data.repository.models.OrionModelImportCoordinator
 import network.orion.data.repository.models.OrionModelImportResult
 import network.orion.data.database.OrionDatabaseFactory
@@ -142,6 +143,7 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
     })
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
+    private val maintenancePasses = OrionMaintenancePasses(mutex)
     private val initial = OrionSubsystem.entries.associateWith { OrionHealthStatus.UNAVAILABLE }
     private val mutableHealth = MutableStateFlow(OrionHealthAggregator.aggregate(initial, clock.wallNow()))
     val health: StateFlow<OrionHealthReport> = mutableHealth.asStateFlow()
@@ -632,7 +634,7 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
                     { health.value.core.readiness }, { taskStorageReady }, object : OrionReconciliationCursors {
                         override suspend fun read(name: String) = config.maintenanceCursor(name)
                         override suspend fun write(name: String, cursor: String?) = config.saveMaintenanceCursor(name, cursor)
-                    }, delivery, reminderAlarms, alarmBackend)
+                    }, delivery, reminderAlarms, alarmBackend, core = mutex)
                 scheduling = scheduler
                 stage = OrionSubsystem.EVENT_OUTBOX
                 states[stage] = if (scheduler.publishEvents()) OrionHealthStatus.HEALTHY else OrionHealthStatus.DEGRADED
@@ -800,87 +802,107 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
         mutex.withLock { maintenance?.requestReconciliation()?.result?.get(5, TimeUnit.SECONDS); Unit }
     }
 
-    /** Recovery has returned and released its monitor before this method invokes external delivery. */
+    private class MaintenanceBatch(
+        val scheduler: OrionSchedulingCoordinator,
+        val retentionBatch: RetentionResult,
+        val expiredProposals: Int,
+        val ingressNeedsContinuation: Boolean,
+        val memoryIndexProgress: OrionMemoryIndexProgress?,
+        val registrations: OrionReconciliationResult,
+    )
+
     internal suspend fun performMaintenance(origin: OrionMaintenanceOrigin = OrionMaintenanceOrigin.SYSTEM_TRIGGER): Boolean = withContext(Dispatchers.IO) {
         recover()
-        mutex.withLock {
-            if (!taskStartupBarrier.isOpen() || !taskWriteReady) return@withLock false
-            val scheduler = scheduling ?: return@withLock false
-            preferences?.let { sampleForceStop(it) }
-            taskKernel?.recoverActions()
-            val db = database ?: return@withLock false
-            // Existing facts and eligible retention must progress before expiry adds
-            // cancellation facts; a full outbox must not block its own cleanup.
-            scheduler.publishEvents()
-            val retention = checkNotNull(retentionMaintenance)
-            val retentionBatch = retention.runBatch()
-            val delivery = reminderDelivery
-            val expirationBatchSize = 100
-            val expiredProposals = if (delivery != null)
-                network.orion.app.reminderdelivery.OrionReminderDeliveryRetention(db, delivery.actions, clock).expireBatch(expirationBatchSize)
-                else 0
-            val ingressNeedsContinuation = drainIngressMaintenance(listOfNotNull(
-                taskKernel?.ingress?.let { it::drain },
-                reminderKernel?.ingress?.let { it::drain },
-                timerKernel?.ingress?.let { it::drain },
-                memoryKernel?.ingress?.let { it::drain },
-                notificationKernel?.ingress?.let { it::drain },
-                reminderDelivery?.let { it::drainUi },
-            ))
-            drainVoiceIngress()
-            val memoryIndexProgress = try {
-                memoryKernel?.searchIndex?.backfillBatch()
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw interrupted
-            } catch (_: Exception) {
-                OrionMemoryIndexProgress.BLOCKED
-            }
-            val reconciled = scheduler.reconcileRegistrations()
-            val delivered = scheduler.deliverDue()
-            val sentinelStatus = try {
-                mutableResourceProfile.value = resourceObserver.observe().policy.profile
-                sentinel?.let {
-                    it.maintain(origin == OrionMaintenanceOrigin.HEARTBEAT, lastForegroundInteraction)
-                        .also { _ -> refreshSentinelPreferences(it) }
-                } ?: OrionHealthStatus.UNAVAILABLE
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (interrupted: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw interrupted
-            } catch (_: Exception) {
-                OrionHealthStatus.DEGRADED
-            }
-            val published = scheduler.publishEvents()
-            mutableHealth.publishSubsystemObservations(clock, mapOf(
-                OrionSubsystem.SENTINEL to sentinelStatus,
-                OrionSubsystem.MEMORY_INDEX to memoryIndexHealth(memoryIndexProgress),
-                OrionSubsystem.EVENT_OUTBOX to if (published) OrionHealthStatus.HEALTHY else OrionHealthStatus.DEGRADED,
-                OrionSubsystem.NOTIFICATIONS to notificationHealth(),
-                OrionSubsystem.PERMISSIONS to if (notificationPermissionEvidence() != OrionPolicyEvidence.SATISFIED ||
-                    app.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true)
-                    OrionHealthStatus.DEGRADED else OrionHealthStatus.HEALTHY,
-                OrionSubsystem.REMINDERS to if (reconciled.healthy && delivered.healthy && !reminderAudioDegraded(db))
-                    OrionHealthStatus.HEALTHY else OrionHealthStatus.DEGRADED,
-                OrionSubsystem.SCHEDULER to if (reconciled.healthy && reconciled.complete && delivered.healthy) OrionHealthStatus.HEALTHY else OrionHealthStatus.DEGRADED))
-            // Retry only unfinished internal batches. Denied permission/UNKNOWN remain observable,
-            // and await a later capability event/heartbeat instead of creating a tight retry loop.
-            val outcome = maintenanceOutcome(retentionBatch, retention.policy.batchSize, expiredProposals, expirationBatchSize,
-                ingressNeedsContinuation, reconciled, delivered, published, scheduler.hasDueEvents())
-            maintenanceNeedsContinuation = outcome.needsContinuation || memoryIndexProgress == OrionMemoryIndexProgress.BUILDING
-            val healthy = outcome.healthy
-            try {
-                Log.i(OrionMaintenanceSnapshot.LOG_TAG, readMaintenanceSnapshot(app, db, clock, origin, healthy, retention.takeReport(),
-                    maintenanceObservationSequence.incrementAndGet()).toLogLine())
-            } catch (_: Exception) {
-                // Diagnostics are sampled, optional evidence. Never change authority, retry or recovery due to logging.
-                Log.w(OrionMaintenanceSnapshot.LOG_TAG, "SNAPSHOT_UNAVAILABLE")
-            }
-            healthy
+        maintenancePasses.run(::prepareMaintenance, { it.scheduler.deliverDue() }) { batch, delivered ->
+            finishMaintenance(batch, delivered, origin)
         }
+    }
+
+    private suspend fun prepareMaintenance(): MaintenanceBatch? {
+        if (!taskStartupBarrier.isOpen() || !taskWriteReady) return null
+        val scheduler = scheduling ?: return null
+        preferences?.let { sampleForceStop(it) }
+        taskKernel?.recoverActions()
+        val db = database ?: return null
+        // Existing facts and eligible retention must progress before expiry adds
+        // cancellation facts; a full outbox must not block its own cleanup.
+        scheduler.publishEvents()
+        val retention = checkNotNull(retentionMaintenance)
+        val retentionBatch = retention.runBatch()
+        val delivery = reminderDelivery
+        val expiredProposals = if (delivery != null)
+            network.orion.app.reminderdelivery.OrionReminderDeliveryRetention(db, delivery.actions, clock).expireBatch(EXPIRATION_BATCH_SIZE)
+            else 0
+        val ingressNeedsContinuation = drainIngressMaintenance(listOfNotNull(
+            taskKernel?.ingress?.let { it::drain },
+            reminderKernel?.ingress?.let { it::drain },
+            timerKernel?.ingress?.let { it::drain },
+            memoryKernel?.ingress?.let { it::drain },
+            notificationKernel?.ingress?.let { it::drain },
+            reminderDelivery?.let { it::drainUi },
+        ))
+        drainVoiceIngress()
+        val memoryIndexProgress = try {
+            memoryKernel?.searchIndex?.backfillBatch()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw interrupted
+        } catch (_: Exception) {
+            OrionMemoryIndexProgress.BLOCKED
+        }
+        val reconciled = scheduler.reconcileRegistrations()
+        return MaintenanceBatch(scheduler, retentionBatch, expiredProposals, ingressNeedsContinuation, memoryIndexProgress, reconciled)
+    }
+
+    private suspend fun finishMaintenance(batch: MaintenanceBatch, delivered: OrionReconciliationResult,
+        origin: OrionMaintenanceOrigin): Boolean {
+        // Recovery can replace the scheduler while the previous generation is speaking.
+        if (!taskStartupBarrier.isOpen() || !taskWriteReady || scheduling !== batch.scheduler) return false
+        val db = checkNotNull(database)
+        val retention = checkNotNull(retentionMaintenance)
+        val scheduler = batch.scheduler
+        val sentinelStatus = try {
+            mutableResourceProfile.value = resourceObserver.observe().policy.profile
+            sentinel?.let {
+                it.maintain(origin == OrionMaintenanceOrigin.HEARTBEAT, lastForegroundInteraction)
+                    .also { _ -> refreshSentinelPreferences(it) }
+            } ?: OrionHealthStatus.UNAVAILABLE
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw interrupted
+        } catch (_: Exception) {
+            OrionHealthStatus.DEGRADED
+        }
+        val published = scheduler.publishEvents()
+        mutableHealth.publishSubsystemObservations(clock, mapOf(
+            OrionSubsystem.SENTINEL to sentinelStatus,
+            OrionSubsystem.MEMORY_INDEX to memoryIndexHealth(batch.memoryIndexProgress),
+            OrionSubsystem.EVENT_OUTBOX to if (published) OrionHealthStatus.HEALTHY else OrionHealthStatus.DEGRADED,
+            OrionSubsystem.NOTIFICATIONS to notificationHealth(),
+            OrionSubsystem.PERMISSIONS to if (notificationPermissionEvidence() != OrionPolicyEvidence.SATISFIED ||
+                app.getSystemService(ActivityManager::class.java)?.isBackgroundRestricted == true)
+                OrionHealthStatus.DEGRADED else OrionHealthStatus.HEALTHY,
+            OrionSubsystem.REMINDERS to if (batch.registrations.healthy && delivered.healthy && !reminderAudioDegraded(db))
+                OrionHealthStatus.HEALTHY else OrionHealthStatus.DEGRADED,
+            OrionSubsystem.SCHEDULER to if (batch.registrations.healthy && batch.registrations.complete && delivered.healthy) OrionHealthStatus.HEALTHY else OrionHealthStatus.DEGRADED))
+        // Retry only unfinished internal batches. Denied permission/UNKNOWN remain observable,
+        // and await a later capability event/heartbeat instead of creating a tight retry loop.
+        val outcome = maintenanceOutcome(batch.retentionBatch, retention.policy.batchSize, batch.expiredProposals, EXPIRATION_BATCH_SIZE,
+            batch.ingressNeedsContinuation, batch.registrations, delivered, published, scheduler.hasDueEvents())
+        maintenanceNeedsContinuation = outcome.needsContinuation || batch.memoryIndexProgress == OrionMemoryIndexProgress.BUILDING
+        val healthy = outcome.healthy
+        try {
+            Log.i(OrionMaintenanceSnapshot.LOG_TAG, readMaintenanceSnapshot(app, db, clock, origin, healthy, retention.takeReport(),
+                maintenanceObservationSequence.incrementAndGet()).toLogLine())
+        } catch (_: Exception) {
+            // Diagnostics are sampled, optional evidence. Never change authority, retry or recovery due to logging.
+            Log.w(OrionMaintenanceSnapshot.LOG_TAG, "SNAPSHOT_UNAVAILABLE")
+        }
+        return healthy
     }
 
     private fun reminderAudioDegraded(db: OrionDatabase): Boolean {
@@ -1008,6 +1030,8 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
         } }
     }
 }
+
+private const val EXPIRATION_BATCH_SIZE = 100
 
 private class AndroidApplicationExitMonitor(context: Context) : ApplicationExitMonitor {
     private val manager = context.getSystemService(ActivityManager::class.java)
