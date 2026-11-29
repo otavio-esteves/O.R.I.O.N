@@ -61,6 +61,6 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
     private companion object {
         val CIVIL_TIME = DateTimeFormatter.ofPattern("dd/MM 'às' HH:mm")
         val yes = Regex("sim(?:[,.!]? +[ée] esse hor[áa]rio)?[.!]?", RegexOption.IGNORE_CASE)
-        val no = Regex("n[ãa]o(?:[,.!]? +outro hor[áa]rio)?[.!]?", RegexOption.IGNORE_CASE)
+        val no = Regex("(?:n[ãa]o|(?:(?:n[ãa]o|ent[ãa]o)[,.!]? +)?outro hor[áa]rio)[.!]?", RegexOption.IGNORE_CASE)
     }
 }

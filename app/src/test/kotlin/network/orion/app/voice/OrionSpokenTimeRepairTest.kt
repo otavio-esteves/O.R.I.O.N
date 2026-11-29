@@ -33,6 +33,25 @@ class OrionSpokenTimeRepairTest {
         assertEquals(draft, speak("Sim."))
     }
 
+    @Test fun askingForAnotherTimeDeclinesOnlyThePendingSpokenOffer() {
+        for (answer in listOf("Então, outro horário.", "Outro horário.")) {
+            assertNull(answer, speak(answer))
+            speak(errand)
+            speak(heard)
+            assertSame(answer, OrionReminderTimeDeclined, speak(answer))
+            assertNull(speak("Sim."))
+            speak(errand)
+            speak(heard)
+            assertNull(answer, dialogue.interpret(answer, now, zone))
+        }
+        for (answer in listOf("Ela prefere outro horário.", "Outro horário às 19h.", "Então, sim, outro horário.")) {
+            speak(errand)
+            speak(heard)
+            assertNull(answer, speak(answer))
+            assertNull(speak("Sim."))
+        }
+    }
+
     @Test fun theQuestionAndItsCandidateExpireTogetherOrWhenTheConversationMovesOn() {
         speak(errand)
         clock += 4.minutes
