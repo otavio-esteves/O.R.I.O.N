@@ -182,9 +182,10 @@ jobs:
             adb -s emulator-5554 uninstall network.orion.test
             adb -s emulator-5554 uninstall network.orion
             adb -s emulator-5554 install -R "$RUNNER_TEMP/espeak.apk"
-            adb -s emulator-5554 shell am start -W -n com.reecedunn.espeak/.eSpeakActivity
+            adb -s emulator-5554 shell am start -W -a android.speech.tts.engine.INSTALL_TTS_DATA -p com.reecedunn.espeak
+            timeout 60s adb -s emulator-5554 shell 'until dumpsys activity broadcast-stats | grep -Fq "com.reecedunn.espeak.LANGUAGES_UPDATED:"; do sleep 1; done'
             adb -s emulator-5554 shell settings put secure tts_default_synth com.reecedunn.espeak
-            adb -s emulator-5554 shell input keyevent KEYCODE_HOME
+            adb -s emulator-5554 shell am force-stop com.reecedunn.espeak
             adb -s emulator-5554 shell settings put global auto_time 0
             adb -s emulator-5554 shell cmd alarm set-timezone UTC
             adb -s emulator-5554 shell cmd alarm set-time 1796047220000

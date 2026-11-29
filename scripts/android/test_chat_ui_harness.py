@@ -120,6 +120,20 @@ class ChatUiProtocolTest(unittest.TestCase):
         for package in ('network.orion.test', 'network.orion'):
             self.assertIn(f'adb -s emulator-5554 uninstall {package}', setup_commands)
 
+    def test_spoken_ci_installs_the_offline_voice_data_before_the_cold_alarm(self):
+        workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text()
+        setup = workflow.split('adb -s emulator-5554 install -R "$RUNNER_TEMP/espeak.apk"', 1)[1]
+        setup, spoken, _ = setup.partition('--suite spoken')
+        self.assertTrue(spoken)
+        install = 'android.speech.tts.engine.INSTALL_TTS_DATA'
+        installed = 'com.reecedunn.espeak.LANGUAGES_UPDATED:'
+        cold_start = 'shell am force-stop com.reecedunn.espeak'
+        self.assertIn(install, setup)
+        self.assertIn(installed, setup)
+        self.assertIn(cold_start, setup)
+        self.assertLess(setup.index(install), setup.index(installed))
+        self.assertLess(setup.index(installed), setup.index(cold_start))
+
     def test_ci_explicitly_builds_hybrid_probe_and_executes_model_free_suite(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text()
         self.assertIn('-PorionHybridChatQualification=true', workflow)
@@ -205,8 +219,52 @@ class ChatUiRunnerTest(unittest.TestCase):
         elif args[:1] == ['uninstall']: out = 'Success'
         return subprocess.CompletedProcess(command, 0, out, '')
 
-    def execute(self):
-        return runner.run(Path('/fixture/adb'), 'emulator-5554', 'OrionChatUiCI', self.apks, self.root / 'report')
+    def execute(self, suite='chat'):
+        return runner.run(Path('/fixture/adb'), 'emulator-5554', 'OrionChatUiCI', self.apks, self.root / 'report', suite)
+
+    def test_only_the_spoken_failure_exports_bounded_stack_metadata(self):
+        secret = 'conteudo-privado-do-lembrete'
+        frame = ('\tat network.orion.app.reminderdelivery.OrionSpokenAlarmPlaybackTest$test$1'
+                 '.invokeSuspend(OrionSpokenAlarmPlaybackTest.kt:123)')
+        mismatch = ('org.junit.ComparisonFailure: expected:<REMINDER_SP[OKEN]> '
+                    'but was:<REMINDER_SP[EECH_FALLBACK]>')
+        cases = [
+            ('spoken', -2, mismatch, frame,
+             {'exception': 'org.junit.ComparisonFailure', 'line': 123, 'observedEvent': 'REMINDER_SPEECH_FALLBACK'}),
+            ('spoken', -2, mismatch.replace('FALLBACK', 'SUPPRESSED'), frame,
+             {'exception': 'org.junit.ComparisonFailure', 'line': 123, 'observedEvent': 'REMINDER_SPEECH_SUPPRESSED'}),
+            ('spoken', -2, mismatch + secret, frame, {'exception': 'org.junit.ComparisonFailure', 'line': 123}),
+            ('spoken', -1, 'kotlinx.coroutines.TimeoutCancellationException: ' + secret, frame,
+             {'exception': 'kotlinx.coroutines.TimeoutCancellationException', 'line': 123}),
+            ('spoken', -2, 'java.lang.AssertionError: ' + secret,
+             frame.replace('network.orion.app.', 'user.controlled.'), {'exception': 'java.lang.AssertionError'}),
+            ('spoken', -2, 'evil.' + secret, frame.replace(':123)', ':123456789)'), None),
+            ('spoken', 0, mismatch, frame, None),
+            ('chat', -2, mismatch, frame, None),
+        ]
+        for suite, code, header, trace, diagnostic in cases:
+            with self.subTest(suite=suite, code=code, header=header):
+                output = transcript(terminal=code, expected=test_identities(runner.SUITES[suite]))
+                status = f'INSTRUMENTATION_STATUS_CODE: {code}'
+                output = output.replace(status, f'INSTRUMENTATION_STATUS: stack={header}\n{trace}\n'
+                                        f'INSTRUMENTATION_STATUS: stream={secret}\n{frame}\n{status}', 1)
+
+                def adb(command, **kwargs):
+                    if command[3:6] == ['shell', 'am', 'instrument']:
+                        return subprocess.CompletedProcess(command, 0, output, secret)
+                    return self.fake_adb(command, **kwargs)
+
+                with patch.object(subprocess, 'run', side_effect=adb), patch('builtins.print') as console:
+                    self.assertEqual(0 if code == 0 else 1, self.execute(suite))
+                report = self.root / 'report'
+                summary = json.loads((report / 'summary.json').read_text())
+                self.assertEqual(diagnostic, summary.get('spokenFailure'))
+                self.assertEqual(diagnostic, json.loads(console.call_args.args[0]).get('spokenFailure'))
+                if code < 0:
+                    self.assertIn('TEST_FAILURE', summary['errors'])
+                for published in (str(summary), (report / 'junit.xml').read_text(), str(console.call_args)):
+                    self.assertNotIn(secret, published)
+                    self.assertNotIn('invokeSuspend', published)
 
     def test_success_verifies_installed_bytes_and_cleans_both_owned_packages(self):
         with patch.object(subprocess, 'run', side_effect=self.fake_adb), patch('builtins.print'):

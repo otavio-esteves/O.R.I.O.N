@@ -17,6 +17,34 @@ SUITES = {'chat': SELECTED, 'f8': F8_SELECTED, 'f9': F9_SELECTED,
           'f10': F10_SELECTED, 'f11': F11_SELECTED, 'f12': F12_SELECTED, 'security': SECURITY_SELECTED, 'spoken': SPOKEN_SELECTED}
 
 
+def spoken_failure(output):
+    """Extract only fixed technical labels and a bounded source position from AndroidJUnitRunner."""
+    stack = re.search(r'^INSTRUMENTATION_STATUS: stack=([^\r\n]*)((?:\r?\n[ \t]+at [^\r\n]+)*)',
+                      output, re.MULTILINE)
+    if not stack:
+        return {}
+    exception, _, message = stack[1].partition(': ')
+    diagnostic = {}
+    if exception in {
+        'java.lang.AssertionError', 'org.junit.ComparisonFailure', 'java.lang.IllegalStateException',
+        'java.lang.IllegalArgumentException', 'java.lang.ClassCastException', 'java.lang.NullPointerException',
+        'java.lang.SecurityException', 'kotlinx.coroutines.TimeoutCancellationException',
+    }:
+        diagnostic['exception'] = exception
+    frame = re.search(r'^[ \t]+at network\.orion\.app\.reminderdelivery\.OrionSpokenAlarmPlaybackTest'
+                      r'(?:\$[A-Za-z0-9_$]+)?\.[A-Za-z0-9_$-]+\(OrionSpokenAlarmPlaybackTest\.kt:([1-9][0-9]{0,3})\)\r?$',
+                      stack[2], re.MULTILINE)
+    if frame:
+        diagnostic['line'] = int(frame[1])
+    if exception in {'org.junit.ComparisonFailure', 'java.lang.AssertionError'}:
+        for suffix in ('FALLBACK', 'SUPPRESSED'):
+            event = 'REMINDER_SPEECH_' + suffix
+            if message in (f'expected:<REMINDER_SPOKEN> but was:<{event}>',
+                           f'expected:<REMINDER_SP[OKEN]> but was:<REMINDER_SP[EECH_{suffix}]>'):
+                diagnostic['observedEvent'] = event
+    return diagnostic
+
+
 def run(adb_path, serial, avd_name, apk_dir, report_dir, suite="chat", qualification_release=False):
     report_dir.mkdir(parents=True, exist_ok=True)
     selected = SUITES[suite]
@@ -32,6 +60,7 @@ def run(adb_path, serial, avd_name, apk_dir, report_dir, suite="chat", qualifica
     app_package = next(iter(apk_names))
     test_package = next(reversed(apk_names))
     metadata = {'environment': 'ANDROID_EMULATOR', 'definitiveHardwareEvidence': False, 'variant': variant}
+    diagnostics = {}
     installed = []
 
     def adb(*args, timeout=30):
@@ -88,6 +117,10 @@ def run(adb_path, serial, avd_name, apk_dir, report_dir, suite="chat", qualifica
             '-e', 'class', ','.join(selected), f'{test_package}/androidx.test.runner.AndroidJUnitRunner'],
             capture_output=True, text=True, timeout=300)
         result = parse_instrumentation(response.stdout + '\n' + response.stderr, response.returncode, expected)
+        if suite == 'spoken' and result.failed == expected:
+            diagnostic = spoken_failure(response.stdout)
+            if diagnostic:
+                diagnostics['spokenFailure'] = diagnostic
         if suite == 'f9' and result.successful:
             timing = re.search(r'^INSTRUMENTATION_RESULT: orion_reminder_draft_latency=samples=(\d{1,4}) p50_us=(\d{1,9}) p95_us=(\d{1,9})\s*$',
                                response.stdout, re.MULTILINE)
@@ -107,11 +140,11 @@ def run(adb_path, serial, avd_name, apk_dir, report_dir, suite="chat", qualifica
                     raise RunnerFailure('UNINSTALL_FAILED')
             except (RunnerFailure, subprocess.TimeoutExpired, OSError):
                 result.errors.append('CLEANUP_FAILED')
-        summary = metadata | result.summary()
-        (report_dir / 'summary.json').write_text(json.dumps(summary, indent=2) + '\n')
+        summary = result.summary() | diagnostics
+        (report_dir / 'summary.json').write_text(json.dumps(metadata | summary, indent=2) + '\n')
         (report_dir / 'junit.xml').write_text(junit_report(result))
     # Raw instrumentation output and exception text may include drafts: never print/export them.
-    print(json.dumps(result.summary(), sort_keys=True))
+    print(json.dumps(summary, sort_keys=True))
     return 0 if result.successful else 1
 
 
