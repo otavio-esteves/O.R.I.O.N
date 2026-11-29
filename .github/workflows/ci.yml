@@ -159,7 +159,8 @@ jobs:
           ram-size: 2048M
           disable-animations: true
           enable-hw-keyboard: true
-          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader -camera-back none
+          # Use ANGLE for headless GLES rendering after emulator crashes with direct SwiftShader.
+          emulator-options: -no-window -no-snapshot -noaudio -no-boot-anim -gpu swangle -camera-back none
           script: |
             set -e
             python3 scripts/android/verify-chat-ui.py --adb "$ANDROID_HOME/platform-tools/adb" --serial emulator-5554 --avd-name "$ORION_CHAT_AVD" --apk-dir "$RUNNER_TEMP/orion-chat-apks" --report-dir "$RUNNER_TEMP/orion-chat-ui"
