@@ -179,6 +179,8 @@ jobs:
             python3 scripts/android/verify-installed-upgrade.py --adb "$ANDROID_HOME/platform-tools/adb" --serial emulator-5554 --environment ANDROID_EMULATOR --previous-apk "$RUNNER_TEMP/orion-upgrade-apks/app-debug.apk" --previous-test-apk "$RUNNER_TEMP/orion-upgrade-apks/app-debug-androidTest.apk" --apk-dir "$RUNNER_TEMP/orion-chat-apks" --evidence-dir "$RUNNER_TEMP/orion-f8-upgrade"
             python3 scripts/android/verify-transaction-process-death.py --adb "$ANDROID_HOME/platform-tools/adb" --serial emulator-5554 --environment ANDROID_EMULATOR --scenario sentinel_delivery --apk-dir "$RUNNER_TEMP/orion-chat-apks" --evidence-dir "$RUNNER_TEMP/orion-f8-death"
             python3 scripts/android/verify-voice-process-recovery.py --adb "$ANDROID_HOME/platform-tools/adb" --serial emulator-5554 --avd-name "$ORION_CHAT_AVD" --apk "$RUNNER_TEMP/orion-chat-apks/app-debug.apk" --report "$RUNNER_TEMP/orion-f9/voice-processes.json"
+            adb -s emulator-5554 uninstall network.orion.test
+            adb -s emulator-5554 uninstall network.orion
             adb -s emulator-5554 install -R "$RUNNER_TEMP/espeak.apk"
             adb -s emulator-5554 shell am start -W -n com.reecedunn.espeak/.eSpeakActivity
             adb -s emulator-5554 shell settings put secure tts_default_synth com.reecedunn.espeak

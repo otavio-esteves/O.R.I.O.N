@@ -111,6 +111,15 @@ class ChatUiProtocolTest(unittest.TestCase):
         self.assertIn('network.orion.app.scheduling.OrionSchedulingCoordinatorTest', F8_SELECTED)
         self.assertIn('network.orion.app.voice.OrionForegroundConversationTest', F9_SELECTED)
 
+    def test_spoken_ci_starts_clean_after_the_installed_recovery_probes(self):
+        workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text()
+        after_recovery = workflow.split('python3 scripts/android/verify-voice-process-recovery.py', 1)[1]
+        setup, spoken, _ = after_recovery.partition('--suite spoken')
+        self.assertTrue(spoken)
+        setup_commands = [line.strip() for line in setup.splitlines()]
+        for package in ('network.orion.test', 'network.orion'):
+            self.assertIn(f'adb -s emulator-5554 uninstall {package}', setup_commands)
+
     def test_ci_explicitly_builds_hybrid_probe_and_executes_model_free_suite(self):
         workflow = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text()
         self.assertIn('-PorionHybridChatQualification=true', workflow)
