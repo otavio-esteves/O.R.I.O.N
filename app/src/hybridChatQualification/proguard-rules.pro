@@ -6,6 +6,14 @@
 -keep,allowobfuscation class network.orion.app.tasks.OrionTaskKernel { *; }
 -keep,allowobfuscation class network.orion.app.tasks.OrionTaskAdmissionOwner** { *; }
 -keep,allowobfuscation class network.orion.app.tasks.OrionTaskQuery { *; }
+# The chat reminder test verifies the exact action after the final confirmation gesture.
+-keep,allowobfuscation class network.orion.app.reminders.OrionReminderKernel { *; }
+-keep,allowobfuscation class network.orion.app.reminders.OrionReminderPending { *; }
+-keep,allowobfuscation class network.orion.app.reminderdelivery.OrionReminderDeliveryPolicy { *; }
+-keep,allowobfuscation class network.orion.data.reminders.OrionReminderQuery { *; }
+-keep,allowobfuscation class network.orion.data.actions.OrionActionStore { *; }
+-keep,allowobfuscation class network.orion.data.actions.ActionReadResult** { *; }
+-keep,allowobfuscation class network.orion.data.actions.StoredAction { *; }
 -keep,allowobfuscation class network.orion.app.ai.OrionCortexClient { *; }
 -keep,allowobfuscation class network.orion.app.chat.** { *; }
 -keep,allowobfuscation class network.orion.core.orchestrator.chat.** { *; }

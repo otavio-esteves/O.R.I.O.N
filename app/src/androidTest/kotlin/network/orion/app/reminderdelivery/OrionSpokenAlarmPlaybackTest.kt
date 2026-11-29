@@ -3,6 +3,7 @@ package network.orion.app.reminderdelivery
 import android.app.AlarmManager
 import android.app.NotificationManager
 import android.database.sqlite.SQLiteDatabase
+import android.media.AudioManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -32,7 +33,16 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class OrionSpokenAlarmPlaybackTest {
     @Test fun androidAlarmReadsTheAuthorizedErrandWithTheActivityClosed() = runBlocking {
-        assumeTrue(InstrumentationRegistry.getArguments().getString("orion_speech_playback") == "offline")
+        val args = InstrumentationRegistry.getArguments()
+        val mode = args.getString("orion_speech_playback")
+        assumeTrue(mode == "offline" || mode == "vibrate")
+        val screenOff = args.getString("orion_screen_off") == "true"
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        fun powerKey(key: String) {
+            automation.executeShellCommand("input keyevent $key").use {
+                android.os.ParcelFileDescriptor.AutoCloseInputStream(it).readBytes()
+            }
+        }
         val app = ApplicationProvider.getApplicationContext<OrionApplication>()
         val runtime = checkNotNull(app.mainRuntime)
         val clock = AndroidOrionClock(app.contentResolver)
@@ -41,9 +51,19 @@ class OrionSpokenAlarmPlaybackTest {
         assertTrue("Requires user-approved exact alarms", alarm.canScheduleExactAlarms())
         val notifications = app.getSystemService(NotificationManager::class.java)!!
         assertTrue("Requires notifications", notifications.areNotificationsEnabled())
+        val audio = app.getSystemService(AudioManager::class.java)!!
+        val originalMode = audio.ringerMode
+        val requiredMode = if (mode == "vibrate") AudioManager.RINGER_MODE_VIBRATE else AudioManager.RINGER_MODE_NORMAL
+        val temporarilyChangeRinger = args.getString("orion_restore_ringer") == "true" && originalMode != requiredMode
+        fun setTestRinger(value: Int) {
+            automation.adoptShellPermissionIdentity(android.Manifest.permission.MODIFY_AUDIO_SETTINGS)
+            try { audio.ringerMode = value } finally { automation.dropShellPermissionIdentity() }
+        }
         val id = UUID.randomUUID()
         val activity = ActivityScenario.launch(MainActivity::class.java)
         try {
+            if (temporarilyChangeRinger) setTestRinger(requiredMode)
+            assertEquals("Requires the selected ringer mode", requiredMode, audio.ringerMode)
             withTimeout(30_000) {
                 while (true) {
                     var focused = false
@@ -80,6 +100,11 @@ class OrionSpokenAlarmPlaybackTest {
             alerts.close()
             channel.close()
             activity.close()
+            if (screenOff) {
+                powerKey("KEYCODE_SLEEP")
+                val power = app.getSystemService(android.os.PowerManager::class.java)!!
+                withTimeout(5_000) { while (power.isInteractive) delay(50) }
+            }
             withTimeout(110_000) {
                 while (reminders.find(id)?.state != ReminderState.FIRED) delay(250)
             }
@@ -88,12 +113,22 @@ class OrionSpokenAlarmPlaybackTest {
                     AND correlationId = ? AND eventType IN ('REMINDER_SPOKEN', 'REMINDER_SPEECH_FALLBACK',
                     'REMINDER_SPEECH_SUPPRESSED')""", arrayOf(id.toString(), preview.actionId.toString())).use { cursor ->
                     assertTrue("Missing committed playback evidence", cursor.moveToFirst())
-                    assertEquals("REMINDER_SPOKEN", cursor.getString(0))
+                    assertEquals(if (mode == "offline") "REMINDER_SPOKEN" else "REMINDER_SPEECH_FALLBACK", cursor.getString(0))
                     assertFalse("More than one audio outcome for this delivery", cursor.moveToNext())
                 }
             }
-            assertFalse("A textual fallback cannot pass the playback test",
+            assertEquals("Unexpected textual notification for this action", mode == "vibrate",
                 notifications.activeNotifications.any { it.tag == preview.actionId.toString() })
-        } finally { activity.close() }
+        } finally {
+            try {
+                activity.close()
+                if (screenOff) powerKey("KEYCODE_WAKEUP")
+            } finally {
+                if (temporarilyChangeRinger) {
+                    setTestRinger(originalMode)
+                    assertEquals("Restore the original ringer mode", originalMode, audio.ringerMode)
+                }
+            }
+        }
     }
 }
