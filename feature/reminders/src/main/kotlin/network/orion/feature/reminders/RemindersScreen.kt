@@ -67,7 +67,7 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
     }
     val scope = rememberCoroutineScope()
     var deliveryPreview by remember { mutableStateOf<ReminderDeliveryPreview?>(null) }
-    var deliveryTitle by remember { mutableStateOf<String?>(null) }
+    var deliveryReminder by remember { mutableStateOf<ReminderSummary?>(null) }
     var seriesPreview by remember { mutableStateOf<ReminderSeriesPreview?>(null) }
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -214,7 +214,7 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
             OutlinedCard(Modifier.fillMaxWidth().testTag("orion_reminder_series_confirmation")) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Confirmar estes ${preview.occurrences.size} alertas?")
-                    Text(deliveryTitle ?: "Lembrete selecionado")
+                    Text(deliveryReminder?.title ?: "Lembrete selecionado")
                     Text("Cada notificação mostrará: Você tem um lembrete.")
                     Text("Solicitar horário exato quando permitido; caso contrário, usar entrega aproximada. " +
                         "Cada alerta pode chegar até 24 horas depois após uma interrupção. " +
@@ -239,8 +239,11 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
             OutlinedCard(Modifier.fillMaxWidth().testTag("orion_reminder_delivery_confirmation")) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(if (preview.spokenText == null) "Ativar um alerta para este lembrete?" else "Autorizar o aviso em voz alta?")
-                    Text(deliveryTitle ?: "Lembrete selecionado")
-                    Text("Horário: ${preview.scheduledAt}")
+                    Text(deliveryReminder?.title ?: "Lembrete selecionado")
+                    val zone = try { java.time.ZoneId.of(deliveryReminder?.zoneId.orEmpty()) }
+                        catch (_: java.time.DateTimeException) { java.time.ZoneId.of("UTC") }
+                    Text(DateTimeFormatter.ofPattern("dd/MM/uuuu 'às' HH:mm '('VV')'",
+                        Locale.forLanguageTag("pt-BR")).withZone(zone).format(preview.scheduledAt))
                     if (preview.spokenText != null) {
                         Text("O Orion poderá falar mesmo com a tela bloqueada.")
                         Text("“${preview.spokenText}”")
@@ -257,7 +260,7 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
                         }
                         reload()
                     } }) { Text("Confirmar alerta único") }
-                    TextButton(onClick = { deliveryPreview = null; deliveryTitle = null }) { Text("Voltar") }
+                    TextButton(onClick = { deliveryPreview = null; deliveryReminder = null }) { Text("Voltar") }
                 }
             }
         } }
@@ -326,13 +329,13 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
                         reminder.contentState == ReminderContentState.READABLE && reminder.alertState == ReminderAlertState.DISABLED) {
                         TextButton(enabled = !busy, onClick = { run {
                             when (val prepared = deliveryGateway.prepare(reminder.reminderId, reminder.version)) {
-                                is ReminderDeliveryPreparation.Ready -> { deliveryPreview = prepared.preview; deliveryTitle = reminder.title; seriesPreview = null }
+                                is ReminderDeliveryPreparation.Ready -> { deliveryPreview = prepared.preview; deliveryReminder = reminder; seriesPreview = null }
                                 else -> message = "Não foi possível preparar o alerta. Verifique as notificações e atualize o lembrete."
                             }
                         } }) { Text("Ativar alerta único") }
                         TextButton(enabled = !busy, onClick = { run {
                             when (val prepared = deliveryGateway.prepareSpoken(reminder.reminderId, reminder.version)) {
-                                is ReminderDeliveryPreparation.Ready -> { deliveryPreview = prepared.preview; deliveryTitle = reminder.title; seriesPreview = null }
+                                is ReminderDeliveryPreparation.Ready -> { deliveryPreview = prepared.preview; deliveryReminder = reminder; seriesPreview = null }
                                 else -> message = "Não foi possível preparar o aviso falado. Verifique as notificações e atualize o lembrete."
                             }
                         } }) { Text("Ativar aviso falado") }
@@ -345,7 +348,7 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
                                     java.time.ZoneId.of(reminder.zoneId))
                                 when (val prepared = deliveryGateway.prepareSeries(reminder.reminderId, reminder.version, rule)) {
                                     is ReminderSeriesPreparation.Ready -> {
-                                        seriesPreview = prepared.preview; deliveryTitle = reminder.title; deliveryPreview = null
+                                        seriesPreview = prepared.preview; deliveryReminder = reminder; deliveryPreview = null
                                     }
                                     else -> message = "Não foi possível preparar a série. Verifique notificações e horários."
                                 }

@@ -71,7 +71,8 @@ internal object OrionCommitmentGrammar {
         val possessive = phrase.startsWith("minha ", true) || phrase.startsWith("meu ", true)
         val strict = source == Source.ATTRIBUTED
         if (!readSchedule(phrase.substring(subject.length + topic.length), subject.kind, schedule, possessive, source)) return Unrecognized
-        if (strict && schedule.day == null) return Unrecognized
+        // The ambient grant binds only kind, event time and zone. Named commitments need exact user review.
+        if (strict && (schedule.day == null || schedule.participant != null)) return Unrecognized
 
         if (parts.size == 2) {
             if (schedule.time == null) return Unrecognized

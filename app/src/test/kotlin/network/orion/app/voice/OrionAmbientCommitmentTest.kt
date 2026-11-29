@@ -8,6 +8,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OrionAmbientCommitmentTest {
+    @Test fun sameTimeMeetingsWithDifferentParticipantsRetainTheirNamesForReviewOnly() {
+        val now = Instant.parse("2026-11-28T13:00:00Z")
+        for (participant in listOf("Ana", "Bia")) {
+            val phrase = "Tenho uma reunião com a $participant amanhã às 19h."
+            assertNull(OrionAmbientCommitment.parse(phrase, now, saoPaulo))
+            val reviewed = checkNotNull(OrionAmbientCommitment.parseForReview(phrase, now, saoPaulo))
+            assertEquals("Reunião com a $participant", reviewed.title)
+        }
+    }
+
     @Test fun offersAnExactReviewForTheMeetingEvenWithinTheLastHour() {
         val captured = Instant.parse("2026-11-28T13:37:00Z")
         for (spoken in listOf(

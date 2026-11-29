@@ -96,6 +96,7 @@ class OrionReminderSpeechService : Service() {
             .setOnAudioFocusChangeListener({ if (it < 0) done.complete(Speech.UNKNOWN) }, Handler(Looper.getMainLooper())).build()
         var focused = false
         var invoked = false
+        var reservation: OrionAmbientAudioPriority.ReminderReservation? = null
         try {
             if (withTimeoutOrNull(1_500) { initialized.await() } != TextToSpeech.SUCCESS ||
                 !tts.selectOrionOfflinePortugueseVoice() || tts.setAudioAttributes(attributes) != TextToSpeech.SUCCESS) {
@@ -110,27 +111,31 @@ class OrionReminderSpeechService : Service() {
                     if (id == utteranceId) done.complete(Speech.UNKNOWN)
                 }
             })
-            return withTimeoutOrNull(6_000) {
-                OrionAmbientAudioPriority.beginInteractive().use {
-                    focused = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
-                    if (!focused || !audible(audio) || done.isCompleted) return@use Speech.NOT_INVOKED
-                    val text = ticket.takeText(Speech.MAJOR, Speech.MINOR, id) ?: return@use Speech.NOT_INVOKED
-                    if (text.isBlank() || text.length > Speech.MAX_TEXT || done.isCompleted || !audible(audio))
-                        return@use Speech.NOT_INVOKED
-                    invoked = true
-                    if (tts.speak(text, TextToSpeech.QUEUE_ADD, Bundle(), id) != TextToSpeech.SUCCESS)
-                        return@use Speech.UNKNOWN
-                    done.await()
-                }
+            return withTimeoutOrNull(Speech.PLAYBACK_TIMEOUT_MS) {
+                reservation = OrionAmbientAudioPriority.tryReserveReminder { done.complete(Speech.UNKNOWN) }
+                    ?: return@withTimeoutOrNull Speech.NOT_INVOKED
+                OrionAmbientAudioPriority.awaitAmbientRelease()
+                if (done.isCompleted) return@withTimeoutOrNull Speech.NOT_INVOKED
+                focused = audio.requestAudioFocus(focus) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+                if (!focused || !audible(audio) || done.isCompleted) return@withTimeoutOrNull Speech.NOT_INVOKED
+                val text = ticket.takeText(Speech.MAJOR, Speech.MINOR, id) ?: return@withTimeoutOrNull Speech.NOT_INVOKED
+                if (text.isBlank() || text.length > Speech.MAX_TEXT || done.isCompleted || !audible(audio))
+                    return@withTimeoutOrNull Speech.NOT_INVOKED
+                invoked = true
+                if (tts.speak(text, TextToSpeech.QUEUE_ADD, Bundle(), id) != TextToSpeech.SUCCESS)
+                    return@withTimeoutOrNull Speech.UNKNOWN
+                done.await()
             } ?: if (invoked) Speech.UNKNOWN else Speech.NOT_INVOKED
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (_: Exception) {
             return if (invoked) Speech.UNKNOWN else Speech.NOT_INVOKED
         } finally {
-            tts.stop()
-            tts.shutdown()
-            if (focused) audio.abandonAudioFocusRequest(focus)
+            try {
+                tts.stop()
+                tts.shutdown()
+                if (focused) audio.abandonAudioFocusRequest(focus)
+            } finally { reservation?.close() }
         }
     }
 

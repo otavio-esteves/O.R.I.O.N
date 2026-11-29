@@ -88,6 +88,11 @@ def run(adb_path, serial, avd_name, apk_dir, report_dir, suite="chat", qualifica
             '-e', 'class', ','.join(selected), f'{test_package}/androidx.test.runner.AndroidJUnitRunner'],
             capture_output=True, text=True, timeout=300)
         result = parse_instrumentation(response.stdout + '\n' + response.stderr, response.returncode, expected)
+        if suite == 'f9' and result.successful:
+            timing = re.search(r'^INSTRUMENTATION_RESULT: orion_reminder_draft_latency=samples=(\d{1,4}) p50_us=(\d{1,9}) p95_us=(\d{1,9})\s*$',
+                               response.stdout, re.MULTILINE)
+            if timing:
+                metadata['reminderInterpretation'] = dict(zip(('samples', 'p50Us', 'p95Us'), map(int, timing.groups())))
     except RunnerFailure as failure:
         result.errors.append(str(failure))  # Fixed technical codes only.
     except subprocess.TimeoutExpired:

@@ -32,7 +32,7 @@ internal class AndroidOrionReminderSpeaker(private val context: Context) : Orion
         } catch (_: RuntimeException) {
             return ticket.awaitResult(0)
         }
-        return ticket.awaitResult(6_500)
+        return ticket.awaitResult(Speech.RESULT_TIMEOUT_MS)
     }
 }
 
@@ -42,6 +42,7 @@ internal class OrionReminderSpeechTicket(
     text: String,
     private val permit: OrionNotificationInvocationPermit,
 ) : IOrionReminderSpeechTicket.Stub() {
+    private val startedOrFinished = CountDownLatch(1)
     private val terminal = CountDownLatch(1)
     private val issuedAt = TimeSource.Monotonic.markNow()
     private var pending: String? = text
@@ -54,8 +55,8 @@ internal class OrionReminderSpeechTicket(
     override fun takeText(major: Int, minor: Int, actionId: String?): String? {
         if (!matches(major, minor, actionId) || !permit.allows()) return null
         return synchronized(this) {
-            if (outcome != null || issuedAt.elapsedNow().inWholeMilliseconds >= 6_500) return@synchronized null
-            pending?.also { pending = null; issued = true }
+            if (outcome != null || issuedAt.elapsedNow().inWholeMilliseconds >= Speech.START_TIMEOUT_MS) return@synchronized null
+            pending?.also { pending = null; issued = true; startedOrFinished.countDown() }
         }
     }
 
@@ -67,11 +68,18 @@ internal class OrionReminderSpeechTicket(
             else -> if (issued) NotificationPostResult.UNKNOWN else NotificationPostResult.NOT_INVOKED
         }
         pending = null
+        startedOrFinished.countDown()
         terminal.countDown()
     }
 
     fun awaitResult(timeoutMillis: Long): NotificationPostResult {
-        try { terminal.await(timeoutMillis, TimeUnit.MILLISECONDS) }
+        val remainingStart = (Speech.START_TIMEOUT_MS - issuedAt.elapsedNow().inWholeMilliseconds).coerceAtLeast(0)
+        try {
+            if (startedOrFinished.await(minOf(timeoutMillis, remainingStart), TimeUnit.MILLISECONDS)) {
+                val remaining = (timeoutMillis - issuedAt.elapsedNow().inWholeMilliseconds).coerceAtLeast(0)
+                terminal.await(remaining, TimeUnit.MILLISECONDS)
+            }
+        }
         catch (_: InterruptedException) { Thread.currentThread().interrupt() }
         return synchronized(this) {
             val result = outcome ?: if (issued) NotificationPostResult.UNKNOWN else NotificationPostResult.NOT_INVOKED

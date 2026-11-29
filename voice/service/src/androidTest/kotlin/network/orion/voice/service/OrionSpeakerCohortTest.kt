@@ -20,8 +20,8 @@ import org.junit.runner.RunWith
 class OrionSpeakerCohortTest {
     @Test fun measureSeparateCohorts() {
         val args = InstrumentationRegistry.getArguments()
-        val session = args.getString("orion_speaker_session")
-        assumeTrue(session != null)
+        val session = args.getString("orion_speaker_session").orEmpty()
+        assumeTrue(session.isNotEmpty())
         require(UUID.fromString(session).toString() == session)
         val thresholds = args.getString("orion_cosine_thresholds").orEmpty().split(',').map(String::toDouble)
         require(thresholds.size in 1..8 && thresholds.distinct().size == thresholds.size)

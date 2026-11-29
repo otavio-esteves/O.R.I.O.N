@@ -10,6 +10,9 @@ object OrionReminderSpeechProtocol {
     const val ID_KEY = "orion_reminder_action_id"
     const val TICKET_KEY = "orion_reminder_speech_ticket"
     const val MAX_TEXT = 1200
+    const val START_TIMEOUT_MS = 6_500L
+    const val PLAYBACK_TIMEOUT_MS = 100_000L
+    const val RESULT_TIMEOUT_MS = START_TIMEOUT_MS + PLAYBACK_TIMEOUT_MS + 1_000L
     const val SPOKEN = 1
     const val NOT_INVOKED = 2
     const val UNKNOWN = 3

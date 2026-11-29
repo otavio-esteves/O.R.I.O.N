@@ -126,6 +126,10 @@ F9_SELECTED = {
     'network.orion.app.voice.OrionEverydayReminderLatencyTest': {
         'measuresFinalTextToLocalDraftAndClarification',
     },
+    'network.orion.app.reminders.OrionReminderSeriesScreenTest': {
+        'finiteDailyPreviewDisplaysEveryExactAlertAndOnlyFinalButtonConfirms',
+        'speechConsentDisplaysTheReminderZoneAndMeetingTime',
+    },
     'network.orion.app.reminderdelivery.OrionReminderSpeechTicketTest': {
         'expiredOrRevokedPermitCannotReleaseTextEvenToALateService',
         'ambiguousInvocationRemainsUnknownAndCannotBeClaimedTwice',

@@ -30,7 +30,7 @@ class OrionEverydayReminderLatencyTest {
         }
         times.sort()
         val p95 = times[(times.size * 95 + 99) / 100 - 1]
-        InstrumentationRegistry.getInstrumentation().sendStatus(0, Bundle().apply {
+        InstrumentationRegistry.getInstrumentation().addResults(Bundle().apply {
             putString("orion_reminder_draft_latency", "samples=${times.size} p50_us=${times[times.size / 2]} p95_us=$p95")
         })
         assertTrue("Ready Core interpretation exceeded 500 ms at p95", p95 <= 500_000)

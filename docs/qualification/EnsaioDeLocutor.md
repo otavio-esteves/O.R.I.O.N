@@ -13,6 +13,12 @@ Use gravações consentidas. Prepare cada trecho como PCM bruto mono, assinado d
 | `others/*.pcm` | Falas de outras pessoas que consentiram com o ensaio, em condições comparáveis. |
 | `replay/*.pcm` | Falas do titular reproduzidas por alto-falante e captadas novamente pelo microfone do S21. |
 
+Uma conversão local com FFmpeg pode preservar um trecho já escolhido. O exemplo usa `-n` para proteger um arquivo de saída que já exista.
+
+```bash
+ffmpeg -nostdin -n -i "$TRECHO_DE_AUDIO" -ac 1 -ar 16000 -c:a pcm_s16le -f s16le "$SAIDA_PCM"
+```
+
 Cada conjunto de avaliação comporta de 1 a 64 trechos. Evite dividir uma mesma gravação entre referência e avaliação. O ensaio rejeita PCM idêntico repetido. Registre as condições de captura, o dispositivo e os limiares candidatos antes de medir.
 
 ## Executar
@@ -36,4 +42,4 @@ O script copia os arquivos via USB para uma pasta privada de sessão da instrume
 
 O JSON traz `samples` para cada conjunto. Para cada `cosine`, a semelhança igual ou superior ao limiar conta como correspondência. Divida `false_rejections` por `holdout.samples` para obter a fração de falas genuínas recusadas. Calcule a fração de falsas aceitações separadamente para `others` e `replay`, cada uma com o próprio denominador. Uma correspondência de voz pode ocorrer também em uma reprodução.
 
-O tamanho dos conjuntos determina a precisão das estimativas. Se as primeiras medições servirem para escolher um limiar, valide a escolha com gravações reservadas para outra rodada antes de avaliar o uso no produto. A instrumentação publica apenas contagens agregadas e não modifica nenhum limiar da aplicação.
+O tamanho dos conjuntos determina a precisão das estimativas. Se as primeiras medições servirem para escolher um limiar, valide a escolha com gravações reservadas para outra rodada antes de avaliar o uso no produto. As contagens agregadas produzidas pela instrumentação servem para essa avaliação.

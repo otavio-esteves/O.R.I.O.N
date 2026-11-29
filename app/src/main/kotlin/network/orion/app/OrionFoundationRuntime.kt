@@ -765,13 +765,12 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
     }
 
     /** Framework ingress is persisted before a worker may invoke any future alert. */
-    internal suspend fun receiveReminderAlarm(id: UUID, generation: Long) {
+    internal fun receiveReminderAlarm(id: UUID, generation: Long): Job = launchCoreMaintenance {
         recover()
-        mutex.withLock {
-            scheduling?.acceptAlarm(id, generation)
-            scheduling?.deliverAcceptedAlarm(id, generation)
-            maintenance?.requestReconciliation()?.result?.get(5, TimeUnit.SECONDS)
-        }
+        val owner = mutex.withLock { scheduling?.also { it.acceptAlarm(id, generation) } }
+        // Playback owns a foreground service and a durable lease. Other Core work can proceed while it speaks.
+        owner?.deliverAcceptedAlarm(id, generation)
+        maintenance?.requestReconciliation()?.result?.get(5, TimeUnit.SECONDS)
     }
 
     /** Register this committed new authorization synchronously; unique-work KEEP cannot lose its first deadline. */

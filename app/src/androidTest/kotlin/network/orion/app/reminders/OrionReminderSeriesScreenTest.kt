@@ -71,6 +71,24 @@ class OrionReminderSeriesScreenTest {
         compose.onNodeWithText("Série de alertas autorizada.").assertExists()
     }
 
+    @Test fun speechConsentDisplaysTheReminderZoneAndMeetingTime() {
+        val due = Instant.parse("2026-11-07T21:00:00Z")
+        val reminder = ReminderSummary(UUID.randomUUID(), "Reunião às 19h", ReminderState.PENDING, 0,
+            ReminderContentState.READABLE, due, "America/Sao_Paulo", "UNSCHEDULED")
+        val delivery = FakeDeliveryGateway(reminder)
+        val old = FakeReminderGateway(reminder)
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent { MaterialTheme { RemindersScreen(old, deliveryGateway = delivery,
+                archiveTools = true, recordId = reminder.reminderId) } }
+        }
+        click("Ativar aviso falado")
+        val time = "07/11/2026 às 18:00 (America/Sao_Paulo)"
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(time))
+        compose.onNodeWithText(time).assertIsDisplayed()
+        compose.onNodeWithText("“Lembrete das 18h. Reunião às 19h”").assertExists()
+        assertEquals(0, delivery.confirmations)
+    }
+
     private fun ready() {
         compose.waitUntil(10_000) {
             compose.onAllNodesWithTag("orion_reminders").fetchSemanticsNodes().singleOrNull()?.config
@@ -93,6 +111,12 @@ class OrionReminderSeriesScreenTest {
             ReminderDeliveryPreparation.Blocked(ReminderDeliveryOutcome.UNAVAILABLE)
         override suspend fun confirm(preview: ReminderDeliveryPreview): ReminderDeliveryOutcome =
             error("Single-alert confirmation was not requested")
+        override suspend fun prepareSpoken(reminderId: UUID, expectedVersion: Long): ReminderDeliveryPreparation {
+            assertEquals(reminder.reminderId, reminderId)
+            assertEquals(reminder.version, expectedVersion)
+            return ReminderDeliveryPreparation.Ready(ReminderDeliveryPreview(reminderId, expectedVersion, 1, reminder.scheduledAt,
+                UUID.randomUUID(), 1, "a".repeat(64), "reminder.speak.v1", "Lembrete das 18h. Reunião às 19h"))
+        }
         override suspend fun prepareSeries(reminderId: UUID, expectedVersion: Long,
             rule: OrionReminderRecurrenceRule): ReminderSeriesPreparation {
             assertEquals(reminder.reminderId, reminderId)

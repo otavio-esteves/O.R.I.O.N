@@ -2,6 +2,7 @@ package network.orion.app.reminderdelivery
 
 import android.app.AlarmManager
 import android.app.NotificationManager
+import android.database.sqlite.SQLiteDatabase
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -73,11 +74,23 @@ class OrionSpokenAlarmPlaybackTest {
             val preview = (alerts.prepareSpoken(id, saved.version) as ReminderDeliveryPreparation.Ready).preview
             assertTrue(preview.spokenText!!.contains("Ir ao mercado"))
             assertEquals(ReminderDeliveryOutcome.ENABLED, alerts.confirm(preview))
+            val scheduled = checkNotNull(reminders.find(id))
+            assertEquals("EXACT", scheduled.precision)
+            assertEquals(network.orion.core.queries.reminders.ReminderAlertState.SCHEDULED, scheduled.alertState)
             alerts.close()
             channel.close()
             activity.close()
             withTimeout(110_000) {
                 while (reminders.find(id)?.state != ReminderState.FIRED) delay(250)
+            }
+            SQLiteDatabase.openDatabase(app.getDatabasePath("orion.db").path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
+                db.rawQuery("""SELECT eventType FROM orion_domain_event_outbox WHERE aggregateId = ?
+                    AND correlationId = ? AND eventType IN ('REMINDER_SPOKEN', 'REMINDER_SPEECH_FALLBACK',
+                    'REMINDER_SPEECH_SUPPRESSED')""", arrayOf(id.toString(), preview.actionId.toString())).use { cursor ->
+                    assertTrue("Missing committed playback evidence", cursor.moveToFirst())
+                    assertEquals("REMINDER_SPOKEN", cursor.getString(0))
+                    assertFalse("More than one audio outcome for this delivery", cursor.moveToNext())
+                }
             }
             assertFalse("A textual fallback cannot pass the playback test",
                 notifications.activeNotifications.any { it.tag == preview.actionId.toString() })

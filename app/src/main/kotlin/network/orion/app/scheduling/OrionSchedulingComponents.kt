@@ -29,7 +29,8 @@ class OrionReminderAlarmReceiver : BroadcastReceiver() {
         val runtime = (context.applicationContext as? OrionApplication)?.mainRuntime ?: return
         val pending = goAsync()
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try { withTimeout(8_000) { runtime.receiveReminderAlarm(id, generation) } }
+            // The receiver covers cold start. A longer utterance completes in the Core-owned job.
+            try { withTimeoutOrNull(8_000) { runtime.receiveReminderAlarm(id, generation).join() } }
             catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) { /* Room state is authoritative; maintenance will reconcile. */ }
             finally { pending.finish() }

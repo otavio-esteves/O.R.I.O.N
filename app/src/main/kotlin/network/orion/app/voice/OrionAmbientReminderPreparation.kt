@@ -34,6 +34,8 @@ internal class OrionAmbientReminderPreparation(
         check(database.inTransaction() && Thread.holdsLock(barrier) && barrier.isOpen())
         val now = clock.wallNow()
         if (authorizationRevision <= 0 || commitment.noticeAt <= now || commitment.startsAt > now.plus(Duration.ofDays(2))) return null
+        // The v1 binding does not represent participants, custom titles or notices at the event time.
+        if (commitment.title != commitment.kind.label || commitment.noticeAt >= commitment.startsAt) return null
 
         // Same normalized commitment, including retransmission with a different IPC id, retains one authorization.
         val key = commitmentKey(commitment)

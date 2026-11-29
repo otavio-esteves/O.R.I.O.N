@@ -1,6 +1,7 @@
 package network.orion.voice.service
 
 import java.io.Closeable
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -12,21 +13,55 @@ internal object OrionAmbientAudioPriority {
     private var decoding: Long? = null
 
     private var interactiveLeases = 0
+    private var reminder: ReminderReservation? = null
+
+    internal class ReminderReservation(private val onPreempt: () -> Unit) : Closeable {
+        private val stopped = CompletableDeferred<Unit>()
+
+        suspend fun preemptAndWait() {
+            onPreempt()
+            stopped.await()
+        }
+
+        override fun close() {
+            synchronized(OrionAmbientAudioPriority) {
+                if (reminder !== this) return
+                reminder = null
+                interactive.value = interactiveLeases > 0
+            }
+            stopped.complete(Unit)
+        }
+    }
+
+    @Synchronized fun tryReserveReminder(onPreempt: () -> Unit): ReminderReservation? {
+        if (interactiveLeases > 0 || reminder != null) return null
+        return ReminderReservation(onPreempt).also {
+            reminder = it
+            interactive.value = true
+            cancelDecode()
+        }
+    }
+
+    suspend fun awaitAmbientRelease() {
+        ambient.withLock { /* The ambient recorder relinquishes its microphone before this returns. */ }
+    }
 
     suspend fun beginInteractive(): Closeable {
-        synchronized(this) {
+        val reading = synchronized(this) {
             interactiveLeases++
             interactive.value = true
             cancelDecode()
+            reminder
         }
         val released = java.util.concurrent.atomic.AtomicBoolean()
         val lease = Closeable {
             synchronized(this) {
-                if (released.compareAndSet(false, true)) interactive.value = --interactiveLeases > 0
+                if (released.compareAndSet(false, true)) interactive.value = --interactiveLeases > 0 || reminder != null
             }
         }
         try {
-            ambient.withLock { /* Wait for the ambient recorder to release the microphone. */ }
+            reading?.preemptAndWait()
+            awaitAmbientRelease()
             return lease
         } catch (failure: Exception) {
             lease.close()

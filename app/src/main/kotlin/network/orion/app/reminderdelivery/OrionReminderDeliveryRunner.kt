@@ -159,7 +159,8 @@ internal class OrionReminderDeliveryRunner(
         }
         val execution = OrionActionExecutionStore(db, actions, clock, authority)
         val claim = barrier.whileOpen {
-            execution.claim(actionId, stored.version, "orion_reminder_delivery_main", Duration.ofSeconds(30))
+            val lease = if (plan.text == null) Duration.ofSeconds(30) else Duration.ofMinutes(2)
+            execution.claim(actionId, stored.version, "orion_reminder_delivery_main", lease)
         } as? ActionClaimResult.Claimed ?: return ReminderDeliveryOutcome.UNAVAILABLE
         check(!db.inTransaction() && !Thread.holdsLock(barrier))
         val notification = (OrionPostNotificationPreparer.prepare(PostNotification(actionId,
@@ -198,7 +199,7 @@ internal class OrionReminderDeliveryRunner(
             if (!permitted()) return@OrionOwnedReminderDelivery ReminderDeliveryEffectResult.NOT_INVOKED
             fun maySpeak() = OrionReminderDeliveryPolicy.maySpeak(input.scheduledAt, clock.wallNow(), currentZone())
             val timely = text != null && maySpeak()
-            val result = if (timely && text != null && speaker != null) {
+            val result = if (timely && speaker != null) {
                 speaker.speak(actionId, text, OrionNotificationInvocationPermit { permitted() && maySpeak() })
             } else NotificationPostResult.NOT_INVOKED
             if (text != null) speechEvent = when {
