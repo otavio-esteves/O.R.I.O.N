@@ -41,6 +41,7 @@ internal object OrionCommitmentGrammar {
     private val reserved = setOf("ninguem", "nao", "talvez", "se", "hoje", "amanha", "certeza", "sorte")
     private val departureWords = "(?:eu )?(?:saio(?: do trabalho)?|termino o expediente)"
     private val departure = pattern("^$departureWords ")
+    private val ambiguousDeparture = pattern("^(?:saiam|sair) ")
     private val work = pattern("(?:(?:depois do|ap[óo]s o) (?:trabalho|expediente)|quando (?:eu )?sair do trabalho)(?= |,|$)")
     private val statedDeparture = pattern(",? $departureWords ")
 
@@ -194,6 +195,13 @@ internal object OrionCommitmentGrammar {
         val time = if (afterWork) phrase.replaceFirst(departure, "") else phrase
         val at = clockToken.matchEntire(time) ?: return null
         return parseClock(at, strict = false, standalone = true)
+    }
+
+    fun ambiguousDepartureTime(transcript: String): LocalTime? {
+        val phrase = clean(transcript) ?: return null
+        val verb = ambiguousDeparture.find(phrase) ?: return null
+        val at = clockToken.matchEntire(phrase.substring(verb.value.length)) ?: return null
+        return parseClock(at, strict = false, standalone = false)
     }
 
     private fun resolveDate(text: String?, today: LocalDate): LocalDate = when (val date = fold(text.orEmpty())) {

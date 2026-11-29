@@ -4,6 +4,7 @@ import android.app.AlarmManager
 import android.app.NotificationManager
 import android.database.sqlite.SQLiteDatabase
 import android.media.AudioManager
+import android.os.PowerManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -44,6 +45,10 @@ class OrionSpokenAlarmPlaybackTest {
             }
         }
         val app = ApplicationProvider.getApplicationContext<OrionApplication>()
+        val power = app.getSystemService(PowerManager::class.java)!!
+        fun verifyScreenOff() {
+            if (screenOff) assertFalse("Screen woke before the alarm delivery was verified", power.isInteractive)
+        }
         val runtime = checkNotNull(app.mainRuntime)
         val clock = AndroidOrionClock(app.contentResolver)
         val zone = ZoneId.systemDefault()
@@ -102,11 +107,14 @@ class OrionSpokenAlarmPlaybackTest {
             activity.close()
             if (screenOff) {
                 powerKey("KEYCODE_SLEEP")
-                val power = app.getSystemService(android.os.PowerManager::class.java)!!
                 withTimeout(5_000) { while (power.isInteractive) delay(50) }
             }
             withTimeout(110_000) {
-                while (reminders.find(id)?.state != ReminderState.FIRED) delay(250)
+                while (true) {
+                    verifyScreenOff()
+                    if (reminders.find(id)?.state == ReminderState.FIRED) break
+                    delay(250)
+                }
             }
             SQLiteDatabase.openDatabase(app.getDatabasePath("orion.db").path, null, SQLiteDatabase.OPEN_READONLY).use { db ->
                 db.rawQuery("""SELECT eventType FROM orion_domain_event_outbox WHERE aggregateId = ?
@@ -115,6 +123,7 @@ class OrionSpokenAlarmPlaybackTest {
                     assertTrue("Missing committed playback evidence", cursor.moveToFirst())
                     assertEquals(if (mode == "offline") "REMINDER_SPOKEN" else "REMINDER_SPEECH_FALLBACK", cursor.getString(0))
                     assertFalse("More than one audio outcome for this delivery", cursor.moveToNext())
+                    verifyScreenOff()
                 }
             }
             assertEquals("Unexpected textual notification for this action", mode == "vibrate",

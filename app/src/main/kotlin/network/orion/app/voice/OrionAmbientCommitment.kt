@@ -28,6 +28,13 @@ internal sealed interface OrionCommitmentInterpretation {
             return OrionAmbientCommitment.at(kind, title, date, time, zone, answeredAt, explicitRequest)
         }
 
+        /** A possible clock in an ambiguous final transcript is only a candidate for a new spoken question. */
+        fun possibleGroceryTime(answer: String, answeredAt: Instant): OrionAmbientCommitment? {
+            if (!afterWork || kind != OrionAmbientCommitment.Kind.GROCERIES || answeredAt < capturedAt) return null
+            val time = OrionCommitmentGrammar.ambiguousDepartureTime(answer) ?: return null
+            return OrionAmbientCommitment.at(kind, title, date, time, zone, answeredAt, explicitRequest)
+        }
+
         override fun toString() = "NeedsTime(<redacted>)"
     }
 }

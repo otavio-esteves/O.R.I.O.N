@@ -36,10 +36,23 @@ scripts/android/measure-speaker-cohorts.sh "$SERIAL" build/speaker-qualification
   "$PASTA_DE_AMOSTRAS" "$LIMIARES"
 ```
 
-O script copia os arquivos via USB para uma pasta privada de sessão da instrumentação, calcula as métricas e remove as cópias do aparelho ao encerrar. Se a conexão cair durante a limpeza, desinstalar somente `network.orion.voice.service.test` remove os dados dessa instalação de teste.
+O script copia os arquivos pela conexão ADB selecionada para uma pasta privada de sessão da instrumentação, calcula as métricas e remove as cópias do aparelho ao encerrar. Se a conexão cair durante a limpeza, desinstalar somente `network.orion.voice.service.test` remove os dados dessa instalação de teste.
 
 ## Ler o resultado
 
 O JSON traz `samples` para cada conjunto. Para cada `cosine`, a semelhança igual ou superior ao limiar conta como correspondência. Divida `false_rejections` por `holdout.samples` para obter a fração de falas genuínas recusadas. Calcule a fração de falsas aceitações separadamente para `others` e `replay`, cada uma com o próprio denominador. Uma correspondência de voz pode ocorrer também em uma reprodução.
 
 O tamanho dos conjuntos determina a precisão das estimativas. Se as primeiras medições servirem para escolher um limiar, valide a escolha com gravações reservadas para outra rodada antes de avaliar o uso no produto. As contagens agregadas produzidas pela instrumentação servem para essa avaliação.
+
+## Evidência sintética de 29 de novembro de 2026
+
+O mesmo APK de teste e os mesmos quatro PCM foram usados no emulador Android 15 x86_64 e no Galaxy S21 SM-G991B com Android 15 arm64. Os dois ambientes produziram estas contagens com os limiares pré-selecionados. Cada coluna representa um trecho.
+
+| Limiar de cosseno | Nova frase da voz de referência recusada | Outra voz sintética aceita | Reprodução artificial aceita |
+| --- | --- | --- | --- |
+| 0,50 | 0 de 1 | 0 de 1 | 1 de 1 |
+| 0,75 | 1 de 1 | 0 de 1 | 1 de 1 |
+
+A síntese usou eSpeak NG 1.52.0 com configurações padrão. A voz `pt-br` disse “O encontro no escritório será amanhã.” no cadastro e “Preciso buscar minha filha na escola.” na avaliação. A voz `pt-br+f2` disse “Tenho uma reunião hoje à noite.”. Os PCM foram reamostrados por interpolação linear a 16 kHz. A reprodução artificial foi gerada da referência por `round((x[i] + x[max(0, i-1)]) / 4)`, com arredondamento ao inteiro par nos empates.
+
+Aumentar o limiar para 0,75 bloqueou a segunda frase da voz de referência e continuou aceitando sua cópia alterada. O ensaio acústico com reprodução por alto-falante e nova captura no S21, as sessões independentes do titular e as vozes consentidas de terceiros continuam pendentes.

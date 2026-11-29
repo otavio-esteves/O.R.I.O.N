@@ -10,7 +10,9 @@ object OrionReminderSpeechProtocol {
     const val ID_KEY = "orion_reminder_action_id"
     const val TICKET_KEY = "orion_reminder_speech_ticket"
     const val MAX_TEXT = 1200
-    const val START_TIMEOUT_MS = 6_500L
+    // Includes cold starts of both the voice process and the installed TTS engine.
+    // The complete exchange must still finish within the two-minute execution lease.
+    const val START_TIMEOUT_MS = 15_000L
     const val PLAYBACK_TIMEOUT_MS = 100_000L
     const val RESULT_TIMEOUT_MS = START_TIMEOUT_MS + PLAYBACK_TIMEOUT_MS + 1_000L
     const val SPOKEN = 1

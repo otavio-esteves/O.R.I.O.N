@@ -270,6 +270,27 @@ class OrionForegroundConversationTest {
             assertEquals("Ir ao mercado", output.value?.title)
             assertEquals(18, output.value?.civilTime?.hour)
 
+            for (agree in listOf(false, true)) {
+                output.value = null
+                marketTurn(UUID.randomUUID(), "Preciso ir ao mercado depois do trabalho.")
+                val uncertain = marketTurn(UUID.randomUUID(), "Saiam às seis e meia da tarde.")
+                assertNull(output.value)
+                assertTrue(ingress.responses(uncertain).any { it.textDelta?.let { text ->
+                    text.contains("mercado") && text.contains("18:30") && text.endsWith("?")
+                } == true })
+                val decision = marketTurn(UUID.randomUUID(), if (agree) "Sim, é esse horário." else "Não, outro horário.")
+                if (agree) {
+                    assertEquals("Ir ao mercado", output.value?.title)
+                    val whenDue = time.atZone(java.time.ZoneId.systemDefault()).withHour(18).withMinute(30).toInstant()
+                    assertEquals(whenDue, output.value?.civilTime?.toInstant())
+                } else {
+                    assertNull(output.value)
+                    assertTrue(ingress.responses(decision).any { it.textDelta?.contains("Descartei") == true })
+                }
+                assertNull(db.records().reminder(decision.toString()))
+                assertNull(db.actions().findByKey("reminder.create", decision.toString()))
+            }
+
             preview.watch(session, MutableStateFlow(null), output, dialogue)
             val abandoned = UUID.randomUUID()
             assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(request(abandoned, true, "Tenho reunião às 19h")))

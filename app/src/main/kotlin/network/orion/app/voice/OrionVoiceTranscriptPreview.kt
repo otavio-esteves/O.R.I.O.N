@@ -41,7 +41,7 @@ internal class OrionVoiceTranscriptPreview {
 
     @Synchronized fun interpretReminder(sessionId: UUID, text: String, capturedAt: Instant, zone: ZoneId): OrionReminderTurn? {
         val current = active?.takeIf { it.sessionId == sessionId && it.reminder != null } ?: return null
-        return current.dialogue.interpret(text, capturedAt, zone)
+        return current.dialogue.interpretSpoken(text, capturedAt, zone)
     }
 
     @Synchronized fun publishReminder(sessionId: UUID, request: OrionSpokenReminder): Boolean {

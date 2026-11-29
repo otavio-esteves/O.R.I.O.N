@@ -35,7 +35,7 @@ internal fun parseWrittenDraft(
     when (val turn = dialogue.interpret(text, now, zone)) {
         is OrionSpokenReminder -> return OrionWrittenDraft.Reminder(turn.title, turn.afterMinutes, turn.civilTime, turn.reviewMessage)
         is OrionReminderQuestion -> return OrionWrittenDraft.AskTime(turn.question)
-        null -> Unit
+        network.orion.app.voice.OrionReminderTimeDeclined, null -> Unit
     }
     if (OrionChatInputPolicy.validate(text) != null || '?' in text) return null
     val phrase = text.trim()

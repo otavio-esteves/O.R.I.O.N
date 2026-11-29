@@ -277,6 +277,8 @@ internal class OrionVoiceIngress(
     private fun replyToRead(id: UUID, route: OrionIntentRoute, sessionId: UUID, reminder: OrionReminderTurn?): List<VoiceCoreResponse>? {
         val text = if (reminder is OrionReminderQuestion) {
             reminder.question
+        } else if (reminder == OrionReminderTimeDeclined) {
+            "Certo. Descartei esse horário."
         } else if (reminder is OrionSpokenReminder) {
             if (transcriptPreview?.publishReminder(sessionId, reminder) == true) {
                 reminder.reviewMessage

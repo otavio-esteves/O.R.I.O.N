@@ -98,7 +98,7 @@ class OrionReminderSpeechService : Service() {
         var invoked = false
         var reservation: OrionAmbientAudioPriority.ReminderReservation? = null
         try {
-            if (withTimeoutOrNull(1_500) { initialized.await() } != TextToSpeech.SUCCESS ||
+            if (withTimeoutOrNull(ENGINE_INIT_TIMEOUT_MS) { initialized.await() } != TextToSpeech.SUCCESS ||
                 !tts.selectOrionOfflinePortugueseVoice() || tts.setAudioAttributes(attributes) != TextToSpeech.SUCCESS) {
                 return Speech.NOT_INVOKED
             }
@@ -142,6 +142,7 @@ class OrionReminderSpeechService : Service() {
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
 
     private companion object {
+        const val ENGINE_INIT_TIMEOUT_MS = 10_000L
         const val CHANNEL = "orion_reminder_speech"
         const val NOTIFICATION = 0x4f5221
     }
