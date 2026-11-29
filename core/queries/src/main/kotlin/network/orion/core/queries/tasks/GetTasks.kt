@@ -1,5 +1,6 @@
 package network.orion.core.queries.tasks
 
+import java.time.Instant
 import java.util.Collections
 import java.util.UUID
 import network.orion.core.queries.Query
@@ -13,7 +14,8 @@ enum class TaskState { OPEN, COMPLETED, CANCELLED }
 enum class TaskContentState { READABLE, UNREADABLE, KEY_UNAVAILABLE }
 
 class TaskSummary(val taskId: UUID, val title: String?, val state: TaskState, val version: Long,
-    val contentState: TaskContentState) {
+    val contentState: TaskContentState,
+    val createdAt: Instant? = null) {
     init { require(version >= 0); require((title != null) == (contentState == TaskContentState.READABLE)) }
     override fun toString() = "TaskSummary(<redacted>)"
 }

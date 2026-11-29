@@ -29,7 +29,9 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import network.orion.ai.api.*
+import network.orion.core.resources.OrionResourceBlock
 import network.orion.core.resources.OrionResourceDecision
+import network.orion.core.resources.OrionRestartBlock
 import network.orion.core.resources.OrionRestartDecision
 import network.orion.core.time.OrionClock
 import network.orion.core.time.MonotonicDeadlineStatus
@@ -39,7 +41,18 @@ import network.orion.data.database.ModelRegistryEntity
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
+internal sealed interface OrionCortexAdmissionBlock {
+    data class Resources(val reason: OrionResourceBlock) : OrionCortexAdmissionBlock
+    data class Restart(val reason: OrionRestartBlock) : OrionCortexAdmissionBlock
+    data object NativeWorkBusy : OrionCortexAdmissionBlock
+}
+
+private class OrionCortexAdmissionDenied(val block: OrionCortexAdmissionBlock) :
+    IllegalStateException("Cortex admission blocked.")
+
 /** No construction/wiring in production until real profiles and complete fresh telemetry exist. */
+internal typealias OrionWorkResourceCheck = suspend (String, Int, Int, Int) -> OrionResourceDecision
+
 internal class OrionCortexClient(
     context: Context,
     private val clock: OrionClock,
@@ -65,6 +78,7 @@ internal class OrionCortexClient(
     @Volatile private var active: OrionInferenceLifecycle? = null
     @Volatile private var activeId: String? = null
     @Volatile private var loaded: ModelRegistryEntity? = null
+    fun hasLoadedModel(id: String): Boolean = loaded?.modelId == id
     private var loadedContext = 0
     private var loadedThreads = 0
     private var connection: ServiceConnection? = null
@@ -232,6 +246,7 @@ internal class OrionCortexClient(
         cycle: OrionCortexCycleToken? = null, phase: Int = CYCLE_BEFORE_LOAD): network.orion.core.resources.OrionInferenceResourcePlan {
         val scope = enterCycleCallback(cycle, CYCLE_RESTART, phase)
         val decision = try { restart() } finally { leaveCycleCallback(scope) }
+        decision.block?.let { throw OrionCortexAdmissionDenied(OrionCortexAdmissionBlock.Restart(it)) }
         check(decision.eligibleForResourceEvaluation) { "Cortex restart guard blocked." }
         return checkNotNull(decision.candidatePlan).also { candidate ->
             check(candidate.model.modelId == id && context in 1..candidate.maxContext &&
@@ -243,18 +258,18 @@ internal class OrionCortexClient(
         var callback: OrionCortexMetricsCorrelation.ResourceCallback? = null
     }
 
-    private fun approved(id: String, context: Int, threads: Int, tokens: Int,
+    private suspend fun approved(id: String, context: Int, threads: Int, tokens: Int,
         metricsCapture: MetricsResourceCapture? = null, cycle: OrionCortexCycleToken? = null,
-        phase: Int = CYCLE_LOAD): OrionResourceDecision {
+        phase: Int = CYCLE_LOAD, checkResources: OrionWorkResourceCheck = { id, ctx, workers, count -> resources(id, ctx, workers, count) }): OrionResourceDecision {
         val candidate = restartCandidate(id, context, threads, tokens, cycle, phase)
         val resourceScope = enterCycleCallback(cycle, CYCLE_RESOURCE, phase)
         val runtimeResource = runtimeFrame
         if (runtimeResource != null) runtimeResource.resourceThread = Thread.currentThread()
-        val decision = try { if (metricsCapture == null) resources(id, context, threads, tokens) else {
+        val decision = try { if (metricsCapture == null) checkResources(id, context, threads, tokens) else {
             // The restart callback above cannot provide this inference-resource witness.
             val callback = synchronized(monitor) { metricsCorrelation.isolatedMetrics { it.beginResourceCallback() } }
             metricsCapture.callback = callback
-            try { resources(id, context, threads, tokens) }
+            try { checkResources(id, context, threads, tokens) }
             finally { synchronized(monitor) { callback?.let { token ->
                 metricsCorrelation.isolatedMetrics { it.endResourceCallback(token) }
             } } }
@@ -262,6 +277,7 @@ internal class OrionCortexClient(
             if (runtimeResource != null) runtimeResource.resourceThread = null
             leaveCycleCallback(resourceScope)
         }
+        decision.block?.let { throw OrionCortexAdmissionDenied(OrionCortexAdmissionBlock.Resources(it)) }
         check(decision.allowed && decision.plan?.model == candidate.model) { "Cortex resource policy blocked." }
         val plan = checkNotNull(decision.plan)
         check(context <= plan.maxContext && threads <= plan.maxThreads && tokens <= plan.maxTokens)
@@ -281,7 +297,9 @@ internal class OrionCortexClient(
 
     suspend fun runInference(model: ModelRegistryEntity, descriptor: ParcelFileDescriptor,
         request: OrionInferenceRequest, contextTokens: Int, threads: Int, cycle: OrionCortexCycleToken?,
-        runtimeCapture: OrionCortexRuntimeCaptureSession?, onChunks: (List<OrionInferenceChunk>) -> Unit): OrionInferenceStatus {
+        runtimeCapture: OrionCortexRuntimeCaptureSession?, onChunks: (List<OrionInferenceChunk>) -> Unit,
+        checkResources: OrionWorkResourceCheck = { id, ctx, workers, count -> resources(id, ctx, workers, count) },
+        waitForWorkspace: (suspend () -> Boolean)? = null, onAdmissionBlocked: (OrionCortexAdmissionBlock) -> Unit = {}): OrionInferenceStatus {
         check(!closed)
         validateOrionInferenceRequest(request, contextTokens, threads)
         require(request.modelId == model.modelId)
@@ -322,12 +340,13 @@ internal class OrionCortexClient(
                         // Memory-exit cooldown/exhaustion blocks even a lightweight process rebind.
                         restartCandidate(model.modelId, contextTokens, threads, request.maxTokens, cycle)
                         val remaining = request.deadline.expiresElapsedRealtimeMillis - clock.monotonicNow().elapsedRealtimeMillis
-                        if (remaining <= 0 || !loadModel(model, descriptor, contextTokens, threads, minOf(remaining, 120_000), cycle))
+                        if (remaining <= 0 || !loadModel(model, descriptor, contextTokens, threads, minOf(remaining, 120_000), cycle, checkResources, waitForWorkspace))
                             lifecycle.run { if (status().terminal == null) failTransport() else status() }
-                        else infer(request, contextTokens, threads, onChunks, cycle)
+                        else infer(request, contextTokens, threads, onChunks, cycle, checkResources, onAdmissionBlocked)
                     } catch (cancelled: CancellationException) {
                         lifecycle.cancel(); throw cancelled
-                    } catch (_: Exception) {
+                    } catch (failure: Exception) {
+                        if (failure is OrionCortexAdmissionDenied) onAdmissionBlocked(failure.block)
                         lifecycle.failTransport()
                     } finally {
                         withContext(NonCancellable) { runCatching { unload(cycle, invocationFrame) } }
@@ -353,14 +372,16 @@ internal class OrionCortexClient(
 
     /** Caller opens a freshly revalidated private READY file; service checks its digest again. */
     private suspend fun loadModel(model: ModelRegistryEntity, descriptor: ParcelFileDescriptor,
-        contextTokens: Int, threads: Int, durationMillis: Long = 120_000, cycle: OrionCortexCycleToken? = null): Boolean = operation.withLock {
+        contextTokens: Int, threads: Int, durationMillis: Long = 120_000, cycle: OrionCortexCycleToken? = null,
+        checkResources: OrionWorkResourceCheck = { id, ctx, workers, count -> resources(id, ctx, workers, count) },
+        waitForWorkspace: (suspend () -> Boolean)? = null): Boolean = operation.withLock {
         require(model.status == "READY" && model.modelId == model.sha256 && model.sizeBytes > 0)
         require(durationMillis in 1..120_000)
         // Bind is lightweight; heavy work remains blocked until a fresh decision immediately before IPC.
         val service = withTimeout(10_000) { acquire() }
         OrionCortexWire.requireReadOnlyFile(descriptor, model.sizeBytes, 4L * 1024 * 1024 * 1024)
         val id = issueTransportRequestId(service)
-        approved(model.modelId, contextTokens, threads, 1, cycle = cycle)
+        approved(model.modelId, contextTokens, threads, 1, cycle = cycle, checkResources = checkResources)
         val started = clock.monotonicNow()
         val deadline = started.deadlineAfter(durationMillis)
         runtimeFrame?.let { it.capture.loadPreparing(it, service, started) }
@@ -378,7 +399,21 @@ internal class OrionCortexClient(
         }
         try {
             runtimeFrame?.let { it.capture.loadDispatch(it, service, id) }
-            checkReply(service.loadModel(descriptor, specification), setOf("ACCEPTED"))
+            val admitted = offerCortexLoad({
+                val result = service.loadModel(descriptor, specification)
+                OrionCortexWire.requireEnvelope(result, REPLY_KEYS)
+                OrionCortexWire.text(result, "status")
+            }) {
+                if (waitForWorkspace == null || !waitForWorkspace() || remote !== service ||
+                    deadline.statusAt(clock.monotonicNow()) != MonotonicDeadlineStatus.ACTIVE ||
+                    active?.status()?.terminal != null) false
+                else {
+                    approved(model.modelId, contextTokens, threads, 1, cycle = cycle, checkResources = checkResources)
+                    remote === service && active?.status()?.terminal == null &&
+                        deadline.statusAt(clock.monotonicNow()) == MonotonicDeadlineStatus.ACTIVE
+                }
+            }
+            if (!admitted) throw OrionCortexAdmissionDenied(OrionCortexAdmissionBlock.NativeWorkBusy)
             runtimeFrame?.let { it.capture.loadIssued(it, service, id, started) }
             while (deadline.statusAt(clock.monotonicNow()) == MonotonicDeadlineStatus.ACTIVE && remote === service && active?.status()?.terminal == null) {
                 val status = service.getRequestStatus(id)
@@ -423,14 +458,16 @@ internal class OrionCortexClient(
 
     /** Receives structured text only; this client never creates or invokes a Skill. */
     private suspend fun infer(request: OrionInferenceRequest, contextTokens: Int, threads: Int,
-        onChunks: (List<OrionInferenceChunk>) -> Unit, cycle: OrionCortexCycleToken? = null): OrionInferenceStatus = operation.withLock {
+        onChunks: (List<OrionInferenceChunk>) -> Unit, cycle: OrionCortexCycleToken?, checkResources: OrionWorkResourceCheck,
+        onAdmissionBlocked: (OrionCortexAdmissionBlock) -> Unit): OrionInferenceStatus = operation.withLock {
         val model = checkNotNull(loaded) { "Cortex model is not loaded." }
         require(request.modelId == model.modelId && contextTokens == loadedContext && threads == loadedThreads)
         val service = withTimeout(10_000) { acquire() }
         val lifecycle = checkNotNull(active)
         if (lifecycle.status().terminal != null) return@withLock lifecycle.status()
         val transportId = issueTransportRequestId(service)
-        val callbacks = Channel<Bundle>(16)
+        // Callbacks can arrive before startInference returns. Leave room for the S21 preview's 96 pieces and terminal.
+        val callbacks = Channel<Bundle>(128)
         val content = (request.context + "\n" + request.prompt).toByteArray(Charsets.UTF_8)
         val input = try {
             require(content.size in 1..OrionCortexWire.MAX_INPUT_BYTES)
@@ -448,7 +485,7 @@ internal class OrionCortexClient(
             check(input.setProtect(OsConstants.PROT_READ))
             val metricsCapture = synchronized(monitor) { metricsCorrelation.isolatedMetrics { MetricsResourceCapture() } }
             val resourceDecision = approved(model.modelId, contextTokens, threads, request.maxTokens, metricsCapture,
-                cycle, CYCLE_INFERENCE)
+                cycle, CYCLE_INFERENCE, checkResources)
             val metricsCandidate = synchronized(monitor) {
                 metricsCorrelation.isolatedMetrics { it.candidate(service, connection, request.requestId, transportId, metricsCapture?.callback,
                     resourceDecision.allowed, resourceDecision.sampledAt, request.deadline, request.maxTokens, contextTokens) }
@@ -505,7 +542,8 @@ internal class OrionCortexClient(
             lifecycle.cancel(); runCatching { service.cancelInference(transportId) }; throw cancelled
         } catch (_: android.os.RemoteException) {
             lifecycle.processDied(); lostConnection(); lifecycle.status()
-        } catch (_: Exception) {
+        } catch (failure: Exception) {
+            if (failure is OrionCortexAdmissionDenied) onAdmissionBlocked(failure.block)
             lifecycle.failTransport(); runCatching { service.cancelInference(transportId) }; lifecycle.status()
         } finally {
             content.fill(0)
@@ -920,6 +958,17 @@ internal class OrionCortexClient(
 }
 
 /** Shared MAIN admission checks; no storage, inventory or Binder access. */
+/** Only an explicit pre-admission BUSY permits another offer of the same ID, contents and deadline. */
+internal suspend fun offerCortexLoad(offer: () -> String, revalidate: suspend () -> Boolean): Boolean {
+    val first = offer()
+    if (first == "ACCEPTED") return true
+    check(first == "BUSY") { "Cortex request rejected." }
+    if (!revalidate()) return false
+    val second = offer()
+    check(second == "ACCEPTED" || second == "BUSY") { "Cortex request rejected." }
+    return second == "ACCEPTED"
+}
+
 internal fun validateOrionInferenceRequest(request: OrionInferenceRequest, context: Int, threads: Int) {
     require(request.schemaVersion == 1)
     require(context in 32..OrionCortexWire.MAX_CONTEXT && threads in 1..OrionCortexWire.MAX_THREADS)

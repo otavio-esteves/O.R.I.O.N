@@ -15,6 +15,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":feature:home"))
     implementation(project(":core:orchestrator"))
     implementation(libs.coroutines.android)
     // Same pinned lifecycle version already selected by Activity Compose 1.13.0.

@@ -8,14 +8,20 @@ import androidx.room.Transaction
 import java.time.ZoneId
 import network.orion.core.model.Sensitivity
 
+data class OrionAgendaMetadata(val openTasks: Int, val nextReminderAt: Long?)
+
 /** F2 encrypted records only; semantic memory and scheduler implementations remain later phases. */
 @Dao
 abstract class OrionRecordDao : OrionReminderSeriesMutationDao() {
+    @Query("""SELECT (SELECT COUNT(*) FROM orion_tasks WHERE status = 'OPEN') AS openTasks,
+        (SELECT MIN(scheduledAt) FROM orion_reminders WHERE status = 'PENDING' AND scheduledAt >= :fromMillis) AS nextReminderAt""")
+    abstract fun agendaMetadata(fromMillis: Long): OrionAgendaMetadata
+
     /** Every authoritative encrypted table, including retained terminal envelopes. */
     @Query("""SELECT (EXISTS(SELECT 1 FROM orion_action_requests) OR
         EXISTS(SELECT 1 FROM orion_tasks) OR EXISTS(SELECT 1 FROM orion_timers) OR EXISTS(SELECT 1 FROM orion_reminders) OR
         EXISTS(SELECT 1 FROM orion_memories) OR EXISTS(SELECT 1 FROM orion_memory_claims) OR
-        EXISTS(SELECT 1 FROM orion_ingress_envelopes))""")
+        EXISTS(SELECT 1 FROM orion_ingress_envelopes) OR EXISTS(SELECT 1 FROM orion_transcript_history))""")
     abstract fun hasEncryptedRecords(): Boolean
 
     @Query("SELECT * FROM orion_reminders WHERE reminderId = :id")

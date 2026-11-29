@@ -19,6 +19,44 @@ def terminate_debug_main(adb, process_id):
     adb('shell', 'run-as', 'network.orion', 'kill', '-9', process_id)
 
 
+def visible_bounds(node):
+    match = re.fullmatch(r'\[(\d+),(\d+)\]\[(\d+),(\d+)\]', node.get('bounds', ''))
+    if match:
+        left, top, right, bottom = map(int, match.groups())
+        if left < right and top < bottom:
+            return left, top, right, bottom
+    return None
+
+
+def find_text(text, read_nodes, *, scroll_with=None):
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        page = [node for node in read_nodes() if node.get('package') == 'network.orion']
+        for node in page:
+            if text in (node.get('text'), node.get('content-desc')) and (bounds := visible_bounds(node)):
+                return bounds
+        if scroll_with:
+            for node in page:
+                if node.get('scrollable') == 'true' and (bounds := visible_bounds(node)):
+                    left, top, right, bottom = bounds
+                    x = str((left + right) // 2)
+                    margin = (bottom - top) // 4
+                    scroll_with('shell', 'input', 'swipe', x, str(bottom - margin), x, str(top + margin), '450')
+                    break
+        time.sleep(0.5)
+    raise RuntimeError('Expected UI text was not found: ' + text)
+
+
+def open_diagnostics(adb, read_nodes):
+    def tap(label, scroll_with=None):
+        left, top, right, bottom = find_text(label, read_nodes, scroll_with=scroll_with)
+        adb('shell', 'input', 'tap', str((left + right) // 2), str((top + bottom) // 2))
+
+    tap('Arquivo')
+    tap('Recursos')
+    tap('Diagnóstico', scroll_with=adb)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
@@ -88,26 +126,13 @@ def main():
         finally:
             adb('shell', 'rm', '-f', location)
 
-    def find_text(text):
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline:
-            for node in nodes():
-                if node.get('text') == text:
-                    return node
-            time.sleep(0.5)
-        raise RuntimeError('Expected UI text was not found: ' + text)
-
     try:
         for artifact in artifacts:
             adb('install', '-r', '-t', str(artifact))
         instrument('initial_instrumentation')
         launch()
-        node = find_text('Diagnóstico')
-        bounds = [int(value) for value in re.findall(r'\d+', node.get('bounds', ''))]
-        if len(bounds) != 4:
-            raise RuntimeError('Navigation node has no valid bounds.')
-        adb('shell', 'input', 'tap', str((bounds[0] + bounds[2]) // 2), str((bounds[1] + bounds[3]) // 2))
-        find_text('Contrato IPC: 1.0')
+        open_diagnostics(adb, nodes)
+        find_text('Contrato IPC: 1.0', nodes)
         before = pid()
         if not before:
             raise RuntimeError('Main process is absent before recreation test.')
@@ -125,7 +150,7 @@ def main():
         after = pid()
         if not after or before == after:
             raise RuntimeError('Main process was not recreated.')
-        find_text('Contrato IPC: 1.0')
+        find_text('Contrato IPC: 1.0', nodes)
         report['checks']['process_recreation_and_navigation'] = {
             'result': 'PASS', 'beforePid': before, 'afterPid': after, 'terminationMethod': 'RUN_AS_SIGKILL',
         }

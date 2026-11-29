@@ -17,6 +17,7 @@ sealed interface OrionChatResponse {
 /** Small closed JSON schema: only objects and strings, no coercion, duplicate members or trailing tokens. */
 object OrionStructuredResponse {
     const val MAX_OUTPUT_BYTES = 16384
+    const val PLAIN_TEXT_FAILURE_MESSAGE = "O Cortex não formulou uma resposta. Tente reformular a pergunta."
     fun parse(raw: String, inputId: UUID, correlationId: UUID): OrionChatResponse? = try {
         require(raw.length <= MAX_OUTPUT_BYTES && raw.toByteArray(Charsets.UTF_8).size <= MAX_OUTPUT_BYTES)
         val reader = Reader(raw)
@@ -48,6 +49,14 @@ object OrionStructuredResponse {
             }
             else -> null
         }
+    } catch (_: IllegalArgumentException) { null } catch (_: IllegalStateException) { null }
+
+    /** Unstructured chat text is display-only and cannot be interpreted as a tool, even if it resembles JSON. */
+    fun plainTextMessage(raw: String, request: String): OrionChatResponse.Message? = try {
+        require(raw.length <= MAX_OUTPUT_BYTES && raw.toByteArray(Charsets.UTF_8).size <= MAX_OUTPUT_BYTES)
+        val text = Reader(quote(raw.trim())).string()
+        require(text.isNotBlank() && !text.removeSurrounding("\"").equals(request.trim(), ignoreCase = true))
+        OrionChatResponse.Message(text)
     } catch (_: IllegalArgumentException) { null } catch (_: IllegalStateException) { null }
 
     /** Preview is display-only and discarded on any failed terminal. Tools never stream into execution. */

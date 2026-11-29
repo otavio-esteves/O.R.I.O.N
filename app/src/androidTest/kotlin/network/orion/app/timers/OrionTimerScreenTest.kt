@@ -25,10 +25,10 @@ class OrionTimerScreenTest {
             activity.setContent { MaterialTheme { TimersScreen(port) } }
         }
         compose.waitForIdle()
-        compose.onNodeWithText("Título do timer").performTextInput("Preparar café")
+        compose.onNodeWithText("Nome do timer").performTextInput("Preparar café")
         compose.onNodeWithText("Duração em segundos").performTextClearance()
         compose.onNodeWithText("Duração em segundos").performTextInput("30")
-        compose.onNodeWithText("Preparar criação").performClick()
+        compose.onNodeWithText("Revisar timer").performClick()
         compose.waitUntil { port.last!=null }
         assertEquals(30_000L,port.last!!.durationMillis)
         assertEquals(0,port.confirmations)
@@ -48,6 +48,43 @@ class OrionTimerScreenTest {
         assertEquals(0,port.confirmations)
         compose.onNodeWithText("Confirmar criação").performScrollTo().performClick()
         compose.waitUntil { port.confirmations==1 }
+    }
+    @Test fun cancellationIsBoundToItsTimerAndWaitsForTheCheckmark() {
+        val id = UUID.randomUUID()
+        val action = UUID.randomUUID()
+        val row = TimerSummary(id, "Passagem de som", TimerState.ACTIVE, 2, TimerContentState.READABLE,
+            30000, 22000, TimerClockBasis.MONOTONIC)
+        val port = object : TimerGateway by FakeGateway() {
+            var asked = false
+            var confirmed: Pair<UUID, Long>? = null
+            override suspend fun list(request: GetTimers) = TimerPage(listOf(row), null)
+            override suspend fun change(command: TimerStatusCommand): TimerStatusResult {
+                assertEquals(id, command.timerId)
+                assertEquals(row.version, command.expectedVersion)
+                asked = true
+                return TimerStatusResult.QUEUED
+            }
+            override suspend fun pending() = if (asked)
+                listOf(TimerConfirmation(action, 5, TimerOperation.CANCEL, row.title, row.durationMillis, id))
+                else emptyList()
+            override suspend fun confirm(actionId: UUID, displayedVersion: Long): TimerOperationOutcome {
+                confirmed = actionId to displayedVersion
+                asked = false
+                return TimerOperationOutcome.APPLIED
+            }
+        }
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent { MaterialTheme { TimersScreen(port) } }
+        }
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Cancelar timer"))
+        compose.onNodeWithText("Cancelar timer").performClick()
+        val approval = hasContentDescription("Confirmar cancelamento") and
+            hasAnyAncestor(hasTestTag("orion_timer_row") and hasAnyDescendant(hasText(row.title!!)))
+        compose.onNode(hasScrollToIndexAction()).performScrollToNode(approval)
+        compose.onNodeWithText("Certeza?").assertExists()
+        compose.runOnIdle { assertNull(port.confirmed) }
+        compose.onNode(approval).performClick()
+        compose.runOnIdle { assertEquals(action to 5L, port.confirmed) }
     }
     private class FakeGateway:TimerGateway {
         @Volatile var last:CreateTimer?=null

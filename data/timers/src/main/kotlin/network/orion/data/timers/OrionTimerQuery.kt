@@ -1,5 +1,6 @@
 package network.orion.data.timers
 
+import java.time.Instant
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.UUID
@@ -43,7 +44,8 @@ class OrionTimerQuery(private val database: OrionDatabase, private val encryptio
             val status = if (row.status == network.orion.data.database.TimerStatus.CANCELLED) TimerState.CANCELLED
                 else if (time.remainingMillis == 0L) TimerState.ELAPSED else TimerState.ACTIVE
             return TimerSummary(id, title, status, row.version, state, row.durationMillis,
-                if (status == TimerState.CANCELLED) 0L else time.remainingMillis, time.basis)
+                if (status == TimerState.CANCELLED) 0L else time.remainingMillis, time.basis,
+                createdAt = Instant.ofEpochMilli(row.createdAt))
     }
 
     private fun decodeContent(id: UUID, durationMillis: Long, bytes: ByteArray): String? {

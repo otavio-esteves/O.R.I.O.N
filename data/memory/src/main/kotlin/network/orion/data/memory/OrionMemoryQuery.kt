@@ -134,7 +134,8 @@ class OrionMemoryQuery(private val database: OrionDatabase, private val encrypti
             row.originEventId?.let(UUID::fromString))
         val lifecycle = row.lifecycle()
         return MemorySummary(id, content, lifecycle.stateAt(row.status, at), row.version, state, provenance,
-            lifecycle, details?.first, details?.second)
+            lifecycle, details?.first, details?.second,
+                createdAt = Instant.ofEpochMilli(row.createdAt))
     }
 
     private fun <T : Any> read(envelope: ByteArray, context: FieldEncryptionContext,

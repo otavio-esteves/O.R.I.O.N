@@ -8,6 +8,8 @@
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/orion_data_extraction_rules"
+        android:icon="@mipmap/orion_launcher"
+        android:roundIcon="@mipmap/orion_launcher"
         android:label="O.R.I.O.N."
         android:supportsRtl="true"
         android:theme="@style/Theme.Orion">
@@ -23,7 +25,6 @@
         <receiver android:name=".scheduling.OrionReconciliationReceiver" android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="android.intent.action.USER_UNLOCKED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
@@ -39,5 +40,9 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+        <activity-alias
+            android:name=".OrionAssistantTalk"
+            android:targetActivity=".MainActivity"
+            android:exported="false" />
     </application>
 </manifest>

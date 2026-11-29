@@ -41,11 +41,11 @@ class OrionTaskStartupScreenTest {
             activity.setContent { MaterialTheme { TasksScreen(gateway, version.value) } }
         }
         compose.waitUntil(10_000) { reads.get() >= 1 }
-        compose.onNodeWithText("Título da tarefa").performTextInput("Rascunho transitório")
+        compose.onNodeWithText("O que você precisa fazer?").performTextInput("Rascunho transitório")
         compose.runOnIdle { available.set(true); version.value = Instant.parse("2026-11-05T04:00:00Z") }
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Tarefa restaurada").fetchSemanticsNodes().isNotEmpty() }
         assertTrue(reads.get() >= 2)
         compose.onNodeWithText("Tarefas indisponíveis. Consulte o diagnóstico.").assertDoesNotExist()
-        compose.onNodeWithText("Título da tarefa").assertTextContains("Rascunho transitório")
+        compose.onNodeWithText("O que você precisa fazer?").assertTextContains("Rascunho transitório")
     }
 }

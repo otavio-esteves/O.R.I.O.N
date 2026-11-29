@@ -1,5 +1,6 @@
 package network.orion.core.queries.timers
 
+import java.time.Instant
 import java.util.Collections
 import java.util.UUID
 import network.orion.core.queries.Query
@@ -14,7 +15,8 @@ enum class TimerContentState { READABLE, UNREADABLE, KEY_UNAVAILABLE }
 enum class TimerClockBasis { MONOTONIC, WALL_FALLBACK, UNAVAILABLE }
 
 class TimerSummary(val timerId: UUID, val title: String?, val state: TimerState, val version: Long,
-    val contentState: TimerContentState, val durationMillis: Long, val remainingMillis: Long?, val clockBasis: TimerClockBasis) {
+    val contentState: TimerContentState, val durationMillis: Long, val remainingMillis: Long?, val clockBasis: TimerClockBasis,
+    val createdAt: Instant? = null) {
     init {
         require(version >= 0 && durationMillis > 0)
         require((title != null) == (contentState == TimerContentState.READABLE))

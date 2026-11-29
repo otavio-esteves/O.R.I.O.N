@@ -8,7 +8,8 @@ enum class ReminderOperation { CREATE, SNOOZE, CANCEL }
 enum class ReminderOperationOutcome { APPLIED, QUEUED, REJECTED, UNAVAILABLE }
 
 /** Selected immutable display data. IDs/version are references, never confirmation authority. */
-class ReminderConfirmation(val actionId: UUID, val version: Long, val operation: ReminderOperation, val title: String?) {
+class ReminderConfirmation(val actionId: UUID, val version: Long, val operation: ReminderOperation, val title: String?,
+    val targetId: UUID? = null) {
     override fun toString() = "ReminderConfirmation(<redacted>)"
 }
 
@@ -20,6 +21,7 @@ interface ReminderGateway {
 
     suspend fun create(command: CreateReminder): CreateReminderResult
     suspend fun change(command: ReminderStatusCommand): ReminderStatusResult
+    suspend fun find(id: UUID): ReminderSummary?
     suspend fun list(request: GetReminders): ReminderPage?
     suspend fun pending(): List<ReminderConfirmation>
     suspend fun confirm(actionId: UUID, displayedVersion: Long): ReminderOperationOutcome

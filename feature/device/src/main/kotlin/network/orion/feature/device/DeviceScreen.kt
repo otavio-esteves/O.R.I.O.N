@@ -31,11 +31,11 @@ fun DeviceScreen(gateway: DeviceInformationGateway, recoveryVersion: Instant? = 
     Column(Modifier.fillMaxSize().testTag("orion_device").verticalScroll(rememberScrollState()).padding(vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Dispositivo", style = MaterialTheme.typography.headlineSmall)
-        Button(onClick = { if (!busy) { busy = true; scope.launch { refresh() } } }, enabled = !busy) { Text("Atualizar dispositivo") }
+        OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { if (!busy) { busy = true; scope.launch { refresh() } } }, enabled = !busy) { Text("Atualizar dispositivo") }
         if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
         if (unavailable) Text("Informações indisponíveis. Tente atualizar.")
         snapshot?.let { state ->
-            ElevatedCard(Modifier.fillMaxWidth()) {
+            OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Bateria", style = MaterialTheme.typography.titleMedium)
                     Text(state.batteryPercent?.let { "Carga: $it%" } ?: "Carga: indisponível")
@@ -52,7 +52,7 @@ fun DeviceScreen(gateway: DeviceInformationGateway, recoveryVersion: Instant? = 
                     Text("Economia de bateria: ${yesNo(state.powerSave)}")
                 }
             }
-            ElevatedCard(Modifier.fillMaxWidth()) {
+            OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("Hora e sistema", style = MaterialTheme.typography.titleMedium)
                     Text(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm:ss").format(state.observedAt.atZone(state.zoneId)))

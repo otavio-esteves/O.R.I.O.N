@@ -16,6 +16,9 @@ android {
 
 dependencies {
     implementation(project(":core:health"))
+    implementation(project(":core:common"))
+    implementation(libs.activity.compose)
+    implementation(libs.lifecycle.runtime.compose)
     implementation(platform(libs.compose.bom))
     implementation(libs.compose.material3)
 }

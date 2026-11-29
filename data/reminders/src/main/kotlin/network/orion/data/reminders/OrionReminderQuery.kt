@@ -1,5 +1,6 @@
 package network.orion.data.reminders
 
+import java.time.Instant
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.UUID
@@ -36,7 +37,8 @@ class OrionReminderQuery(private val database: OrionDatabase, private val encryp
                         FieldCryptoFailure.KEY_INVALIDATED, FieldCryptoFailure.CRYPTO_UNAVAILABLE)) state = ReminderContentState.KEY_UNAVAILABLE
                 }
             }
-            return ReminderSummary(id, title, ReminderState.valueOf(row.status.name), row.version, state, java.time.Instant.ofEpochMilli(row.scheduledAt), row.zoneId, row.precision.name, alertState(row))
+            return ReminderSummary(id, title, ReminderState.valueOf(row.status.name), row.version, state, Instant.ofEpochMilli(row.scheduledAt), row.zoneId, row.precision.name, alertState(row),
+                createdAt = Instant.ofEpochMilli(row.createdAt))
     }
 
     private fun alertState(row: network.orion.data.database.ReminderEntity): ReminderAlertState {

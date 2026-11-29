@@ -1,12 +1,30 @@
 package network.orion.app.resources
 
+import android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_CACHED
+import android.app.ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+import android.app.ApplicationExitInfo.REASON_LOW_MEMORY
+import android.app.ApplicationExitInfo.REASON_OTHER
 import android.content.ComponentCallbacks2
+import network.orion.app.ai.S21_CACHED_AI_RSS_LIMIT_KIB
 import network.orion.core.resources.OrionMemoryPressure
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 @Suppress("DEPRECATION")
 class OrionAndroidMemoryPressureTest {
+    @Test fun onlySmallCachedLowMemorySamplesAreReclaims() {
+        val limit = S21_CACHED_AI_RSS_LIMIT_KIB
+        val observedRss = 209 * 1024L
+        assertTrue(isCachedLowMemoryExit(REASON_LOW_MEMORY, IMPORTANCE_CACHED, 60 * 1024L, 0, limit))
+        assertTrue(isCachedLowMemoryExit(REASON_LOW_MEMORY, IMPORTANCE_CACHED, observedRss, 0, limit))
+        assertFalse(isCachedLowMemoryExit(REASON_LOW_MEMORY, IMPORTANCE_FOREGROUND, observedRss, 0, limit))
+        assertFalse(isCachedLowMemoryExit(REASON_LOW_MEMORY, IMPORTANCE_CACHED, 0, 0, limit))
+        assertFalse(isCachedLowMemoryExit(REASON_LOW_MEMORY, IMPORTANCE_CACHED, limit + 1, 0, limit))
+        assertFalse(isCachedLowMemoryExit(REASON_OTHER, IMPORTANCE_CACHED, observedRss, 0, limit))
+    }
+
     @Test fun uiVisibilityAloneIsNotMemoryPressure() {
         assertEquals(OrionMemoryPressure.NONE, classifyAndroidMemoryPressure(false, 0))
         assertEquals(OrionMemoryPressure.NONE,

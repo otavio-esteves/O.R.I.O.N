@@ -32,17 +32,20 @@ fun ActivityScreen(gateway: ActivityGateway, recoveryVersion: Instant? = null) {
         finally { busy = false }
     }
     LaunchedEffect(gateway, recoveryVersion) { load(false) }
-    LazyColumn(Modifier.fillMaxSize().testTag("orion_activity"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item { Text("Atividade", style = MaterialTheme.typography.headlineSmall) }
+    LazyColumn(Modifier.fillMaxSize().testTag("orion_activity"), contentPadding = PaddingValues(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item {
-            Button(onClick = { if (!busy) { busy = true; scope.launch { load(false) } } }, enabled = !busy) { Text("Atualizar atividade") }
-            Text("Histórico local de pedidos e alterações.", style = MaterialTheme.typography.bodySmall)
+            Text("Atividade", style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(6.dp))
+            Text("Histórico local de pedidos e alterações.", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        item {
+            OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { if (!busy) { busy = true; scope.launch { load(false) } } }, enabled = !busy) { Text("Atualizar atividade") }
         }
         if (busy) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         if (unavailable) item { Text("Histórico indisponível. Tente atualizar quando o Core estiver pronto.") }
         if (!busy && !unavailable && entries.isEmpty()) item { Text("Nenhuma atividade registrada.") }
         itemsIndexed(entries) { _, entry ->
-            ElevatedCard(Modifier.fillMaxWidth()) {
+            OutlinedCard(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(label(entry.code), style = MaterialTheme.typography.titleMedium)
                     Text(status(entry.status))
@@ -51,7 +54,7 @@ fun ActivityScreen(gateway: ActivityGateway, recoveryVersion: Instant? = null) {
             }
         }
         if (next != null) item {
-            Button(onClick = { if (!busy) { busy = true; scope.launch { load(true) } } }, enabled = !busy) { Text("Carregar mais atividade") }
+            OutlinedButton(shape = MaterialTheme.shapes.small, onClick = { if (!busy) { busy = true; scope.launch { load(true) } } }, enabled = !busy) { Text("Carregar mais atividade") }
         }
         item { Spacer(Modifier.height(16.dp)) }
     }

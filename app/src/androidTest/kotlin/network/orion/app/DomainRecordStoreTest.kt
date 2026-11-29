@@ -135,6 +135,7 @@ class DomainRecordStoreTest {
         assertFalse(checkNotNull(persisted.detailsEnvelope).toString(Charsets.ISO_8859_1).contains(secret))
         val query = OrionMemoryQuery(db, encryption, clock)
         val active = checkNotNull(query.find(id))
+        assertEquals(Instant.ofEpochMilli(persisted.createdAt), active.createdAt)
         assertEquals(MemoryStatus.ACTIVE, active.state)
         assertEquals(lifecycle, active.lifecycle)
         assertEquals(details.source, active.details?.source)

@@ -4,7 +4,21 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 object OrionDatabaseMigrations {
-    val ALL: Array<Migration> get() = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13)
+    val ALL: Array<Migration> get() = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+
+    val MIGRATION_13_14: Migration = object : Migration(13, 14) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("""CREATE TABLE IF NOT EXISTS orion_transcript_history_control (
+                id INTEGER NOT NULL PRIMARY KEY, enabledSince INTEGER, revision INTEGER NOT NULL,
+                allocatedBytes INTEGER NOT NULL)""")
+            db.execSQL("""CREATE TABLE IF NOT EXISTS orion_transcript_history (
+                transcriptId TEXT NOT NULL PRIMARY KEY, capturedAt INTEGER NOT NULL, source TEXT NOT NULL,
+                contentEnvelope BLOB NOT NULL, chargeBytes INTEGER NOT NULL, pending INTEGER NOT NULL,
+                consentRevision INTEGER NOT NULL)""")
+            db.execSQL("""CREATE INDEX IF NOT EXISTS index_orion_transcript_history_pending_capturedAt_transcriptId
+                ON orion_transcript_history (pending, capturedAt, transcriptId)""")
+        }
+    }
 
     val MIGRATION_12_13: Migration = object : Migration(12, 13) {
         override fun migrate(db: SupportSQLiteDatabase) {

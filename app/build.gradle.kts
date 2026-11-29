@@ -1,10 +1,22 @@
+import java.security.MessageDigest
 import javax.xml.XMLConstants
 import javax.xml.parsers.DocumentBuilderFactory
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedArtifactResult
+import org.gradle.api.file.DirectoryProperty
+import org.gradle.api.file.ArchiveOperations
+import org.gradle.api.file.FileSystemOperations
+import org.gradle.api.file.RegularFileProperty
+import org.gradle.api.file.RelativePath
+import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.OutputDirectory
+import org.gradle.api.tasks.PathSensitive
+import org.gradle.api.tasks.PathSensitivity
+import org.gradle.api.tasks.TaskAction
 import org.gradle.maven.MavenModule
 import org.gradle.maven.MavenPomArtifact
 import org.w3c.dom.Element
+import javax.inject.Inject
 
 plugins {
     alias(libs.plugins.android.application)
@@ -20,6 +32,14 @@ val nativeQualificationStatus = nativeStatusMatches.single().groupValues[1]
 val qualificationFlag = providers.gradleProperty("orionQualificationRelease").orElse("false").get()
 check(qualificationFlag in setOf("true", "false")) { "orionQualificationRelease must be true or false." }
 val qualificationEnabled = qualificationFlag == "true"
+val s21CortexSmokeFlag = providers.gradleProperty("orionS21CortexSmoke").orElse("false").get()
+check(s21CortexSmokeFlag in setOf("true", "false")) { "orionS21CortexSmoke must be true or false." }
+val s21CortexSmokeEnabled = s21CortexSmokeFlag == "true"
+check(!s21CortexSmokeEnabled || !qualificationEnabled) { "Build the S21 smoke test separately from qualificationRelease." }
+val s21PreviewFlag = providers.gradleProperty("orionS21CortexPreview").orElse("false").get()
+check(s21PreviewFlag in setOf("true", "false")) { "orionS21CortexPreview must be true or false." }
+val s21PreviewEnabled = s21PreviewFlag == "true"
+check(!s21PreviewEnabled || !qualificationEnabled && !s21CortexSmokeEnabled) { "Build the S21 preview separately." }
 val hybridChatFlag = providers.gradleProperty("orionHybridChatQualification").orElse("false").get()
 check(hybridChatFlag in setOf("true", "false")) { "orionHybridChatQualification must be true or false." }
 val hybridChatEnabled = hybridChatFlag == "true"
@@ -53,6 +73,132 @@ check(listOf(physicalBaselineEnabled, cortexReadinessEnabled, exitEvidenceCaptur
     "Qualification measurement modes are mutually exclusive."
 }
 
+// This optional local input makes a test APK usable offline on first launch.
+val voiceModelFile = providers.gradleProperty("orionVoiceModelFile").orNull?.let { file(it) }
+val bundledVoiceModel = voiceModelFile?.let { model ->
+    tasks.register<PrepareOrionDebugVoiceModel>("prepareOrionDebugVoiceModel") {
+        source.set(model)
+        license.set(layout.projectDirectory.file("licenses/whisper-model-MIT.txt"))
+    }
+}
+
+val neuralVoiceAar = providers.gradleProperty("orionNeuralVoiceAar").orNull?.let { rootProject.file(it) }
+val ambientSpeakerAar = providers.gradleProperty("orionAmbientSpeakerAar").orNull?.let { rootProject.file(it) }
+val ambientParakeetAar = providers.gradleProperty("orionAmbientParakeetAar").orNull?.let { rootProject.file(it) }
+val ambientParakeetWeights = providers.gradleProperty("orionAmbientParakeetWeights").orNull?.let { file(it) }
+check(ambientParakeetWeights == null || ambientParakeetAar != null)
+val bundledAmbientParakeet = ambientParakeetWeights?.let { weights ->
+    tasks.register<PrepareOrionAmbientParakeet>("prepareOrionAmbientParakeet") {
+        archive.set(weights)
+        notice.set(layout.projectDirectory.file("licenses/parakeet-v3-NOTICE.txt"))
+    }
+}
+val neuralVoiceModel = providers.gradleProperty("orionNeuralVoiceModel").orNull?.let { file(it) }
+check((neuralVoiceAar == null) == (neuralVoiceModel == null) && (neuralVoiceAar == null || s21PreviewEnabled)) {
+    "Neural voice requires both pinned inputs and the S21 preview."
+}
+val bundledNeuralVoice = neuralVoiceModel?.let { model ->
+    tasks.register<PrepareOrionNeuralVoice>("prepareOrionNeuralVoice") {
+        archive.set(model)
+        assets.set(layout.buildDirectory.dir("generated/orionNeuralVoice/assets"))
+    }
+}
+
+abstract class PrepareOrionNeuralVoice @Inject constructor(
+    private val archives: ArchiveOperations,
+    private val files: FileSystemOperations,
+) : DefaultTask() {
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE)
+    abstract val archive: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction fun prepare() {
+        val input = archive.get().asFile
+        check(OrionVoiceAssetDigest.sha256(input) == "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653") {
+            "Unexpected Kokoro archive SHA-256."
+        }
+        files.sync {
+            from(archives.tarTree(input)) {
+                include("*/model.int8.onnx", "*/voices.bin", "*/tokens.txt", "*/LICENSE", "*/espeak-ng-data/**")
+                includeEmptyDirs = false
+                eachFile {
+                    relativePath = RelativePath(true, "orion_voice", "kokoro", *relativePath.segments.drop(1).toTypedArray())
+                }
+            }
+            into(assets)
+        }
+    }
+}
+
+object OrionVoiceAssetDigest {
+    fun sha256(file: java.io.File): String {
+        val hash = MessageDigest.getInstance("SHA-256")
+        file.inputStream().buffered().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                hash.update(buffer, 0, count)
+            }
+        }
+        return hash.digest().joinToString("") { "%02x".format(it) }
+    }
+}
+
+abstract class PrepareOrionDebugVoiceModel : DefaultTask() {
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE)
+    abstract val source: RegularFileProperty
+
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE)
+    abstract val license: RegularFileProperty
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun prepare() {
+        val model = source.get().asFile
+        val (name, expectedHash) = when (model.length()) {
+            32_152_673L -> "ggml-tiny-q5_1.bin" to "818710568da3ca15689e31a743197b520007872ff9576237bda97bd1b469c3d7"
+            59_707_625L -> "ggml-base-q5_1.bin" to "422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898"
+            190_085_487L -> "ggml-small-q5_1.bin" to "ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb"
+            else -> error("Unexpected multilingual Whisper model size.")
+        }
+        check(OrionVoiceAssetDigest.sha256(model) == expectedHash) { "Unexpected $name SHA-256." }
+        val directory = assets.get().asFile.resolve("orion_voice")
+        directory.deleteRecursively()
+        model.copyTo(directory.resolve(name), overwrite = true)
+        license.get().asFile.copyTo(directory.resolve("whisper-model-MIT.txt"), overwrite = true)
+    }
+}
+
+abstract class PrepareOrionAmbientParakeet @Inject constructor(
+    private val archives: ArchiveOperations,
+    private val files: FileSystemOperations,
+) : DefaultTask() {
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val archive: RegularFileProperty
+    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val notice: RegularFileProperty
+    @get:OutputDirectory abstract val assets: DirectoryProperty
+
+    @TaskAction fun prepare() {
+        val input = archive.get().asFile
+        check(OrionVoiceAssetDigest.sha256(input) == "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9") {
+            "Unexpected Parakeet v3 weights SHA-256."
+        }
+        files.sync {
+            into(assets)
+            from(archives.tarTree(input)) {
+                include("*/encoder.int8.onnx", "*/decoder.int8.onnx", "*/joiner.int8.onnx", "*/tokens.txt")
+                includeEmptyDirs = false
+                eachFile { relativePath = RelativePath(true, "orion_voice", "parakeet-v3", name) }
+            }
+            from(notice) { into("orion_voice/parakeet-v3") }
+        }
+    }
+}
+
 android {
     namespace = "network.orion.app"
     ndkVersion = libs.versions.ndk.get()
@@ -60,6 +206,7 @@ android {
 
     defaultConfig {
         applicationId = "network.orion"
+        if (s21PreviewEnabled) testApplicationId = "network.orion.s21preview.test"
         minSdk = libs.versions.min.sdk.get().toInt()
         targetSdk = libs.versions.target.sdk.get().toInt()
         testInstrumentationRunner = when {
@@ -73,17 +220,42 @@ android {
             qualificationEnabled -> "network.orion.app.compatibility.OrionQualificationInstrumentation"
             else -> "androidx.test.runner.AndroidJUnitRunner"
         }
-        versionCode = 13
-        versionName = "0.5.0-development"
+        versionCode = 22
+        versionName = "0.5.8-development"
         resValue("string", "orion_native_qualification_status", nativeQualificationStatus)
         // A normal APK never gains this observer, even with qualification properties supplied.
         buildConfigField("boolean", "ORION_CORTEX_SINGLE_ATTEMPT", "false")
         buildConfigField("boolean", "ORION_CORTEX_RUNTIME_CAPTURE", "false")
         buildConfigField("boolean", "ORION_CORTEX_INSTRUMENTED_WORKLOAD", "false")
+        buildConfigField("boolean", "ORION_S21_CORTEX_PREVIEW", "false")
+        buildConfigField("boolean", "ORION_AMBIENT_QUALIFICATION", "false")
     }
 
     buildTypes {
-        debug { ndk { abiFilters += setOf("arm64-v8a", "x86_64") } }
+        debug {
+            ndk { abiFilters += setOf("arm64-v8a", "x86_64") }
+            buildConfigField("boolean", "ORION_AMBIENT_QUALIFICATION",
+                providers.gradleProperty("orionAmbientQualification").map(String::toBoolean).orElse(false).get().toString())
+        }
+        if (s21PreviewEnabled) {
+            create("s21CortexPreview") {
+                initWith(getByName("debug"))
+                matchingFallbacks += "release"
+                ndk.abiFilters.clear()
+                ndk.abiFilters += "arm64-v8a"
+                buildConfigField("boolean", "ORION_S21_CORTEX_PREVIEW", "true")
+            }
+        }
+        if (s21CortexSmokeEnabled) {
+            create("s21CortexLab") {
+                initWith(getByName("debug"))
+                applicationIdSuffix = ".cortexlab"
+                // Match the optimized native libraries used for S21 calibration.
+                matchingFallbacks += "release"
+                ndk.abiFilters.clear()
+                ndk.abiFilters += "arm64-v8a"
+            }
+        }
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
@@ -113,7 +285,11 @@ android {
         buildConfig = true
     }
 
+    val sharedAndroidTestSources = "src/sharedAndroidTest/kotlin"
     sourceSets.getByName("androidTest").assets.directories.add("$rootDir/data/database/schemas")
+    sourceSets.getByName("androidTest").kotlin.directories.add(sharedAndroidTestSources)
+    if (s21CortexSmokeEnabled) testBuildType = "s21CortexLab"
+    if (s21PreviewEnabled) testBuildType = "s21CortexPreview"
     if (qualificationEnabled) {
         testBuildType = "qualificationRelease"
         sourceSets.getByName("androidTest").java.directories.clear()
@@ -126,7 +302,10 @@ android {
         sourceSets.getByName("androidTest").java.directories.clear()
         sourceSets.getByName("androidTest").kotlin.directories.clear()
         sourceSets.getByName("androidTest").java.setSrcDirs(emptyList<String>())
-        sourceSets.getByName("androidTest").kotlin.setSrcDirs(listOf("src/androidTest/kotlin/network/orion/app/chat"))
+        sourceSets.getByName("androidTest").kotlin.setSrcDirs(listOf(
+            "src/androidTest/kotlin/network/orion/app/chat",
+            sharedAndroidTestSources,
+        ))
     }
     if (physicalBaselineEnabled) {
         sourceSets.getByName("qualificationRelease").kotlin.directories.add("src/physicalBaselineTarget/kotlin")
@@ -241,6 +420,28 @@ androidComponents.beforeVariants(androidComponents.selector().withBuildType("qua
     it.enable = qualificationEnabled
 }
 
+if (bundledVoiceModel != null) {
+    val voiceModelBuildTypes = if (s21PreviewEnabled) listOf("debug", "s21CortexPreview") else listOf("debug")
+    for (buildType in voiceModelBuildTypes) {
+        androidComponents.onVariants(androidComponents.selector().withBuildType(buildType)) {
+            it.sources.assets?.addGeneratedSourceDirectory(bundledVoiceModel, PrepareOrionDebugVoiceModel::assets)
+        }
+    }
+}
+if (bundledNeuralVoice != null) {
+    androidComponents.onVariants(androidComponents.selector().withBuildType("s21CortexPreview")) {
+        it.sources.assets?.addGeneratedSourceDirectory(bundledNeuralVoice, PrepareOrionNeuralVoice::assets)
+    }
+}
+if (bundledAmbientParakeet != null) {
+    val buildTypes = if (s21PreviewEnabled) listOf("debug", "s21CortexPreview") else listOf("debug")
+    for (buildType in buildTypes) {
+        androidComponents.onVariants(androidComponents.selector().withBuildType(buildType)) {
+            it.sources.assets?.addGeneratedSourceDirectory(bundledAmbientParakeet, PrepareOrionAmbientParakeet::assets)
+        }
+    }
+}
+
 if (qualificationEnabled) {
     val qualificationApk = layout.buildDirectory.file("outputs/apk/qualificationRelease/app-qualificationRelease.apk").get().asFile
     val mapping = layout.buildDirectory.file("outputs/mapping/qualificationRelease/mapping.txt").get().asFile
@@ -260,6 +461,12 @@ dependencies {
     implementation(project(":ai:service"))
     // AGP aligns tests with their target APK. Room's schema serializers require the newer default methods.
     debugImplementation(libs.serialization.test.runtime)
+    if (s21PreviewEnabled) add("s21CortexPreviewImplementation", libs.serialization.test.runtime)
+    if (neuralVoiceAar != null) add("s21CortexPreviewImplementation", files(neuralVoiceAar))
+    (ambientSpeakerAar ?: ambientParakeetAar)?.let { ambientAar ->
+        add("debugImplementation", files(ambientAar))
+        if (s21PreviewEnabled) add("s21CortexPreviewImplementation", files(ambientAar))
+    }
     implementation(project(":voice:ipc"))
     implementation(project(":voice:service"))
     testImplementation(libs.junit4)

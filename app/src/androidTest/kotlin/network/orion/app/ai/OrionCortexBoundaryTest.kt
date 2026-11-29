@@ -24,6 +24,7 @@ import network.orion.ai.api.OrionCortexWire
 import network.orion.ai.api.OrionCortexProtocol
 import network.orion.ai.api.OrionIssuedRequestHistory
 import network.orion.ai.api.OrionGenerationMetricsWire
+import network.orion.core.ipc.OrionHeavyWorkReservation
 import network.orion.core.time.AndroidOrionClock
 import network.orion.core.time.MonotonicDeadlineStatus
 import org.junit.AfterClass
@@ -198,6 +199,13 @@ class OrionCortexBoundaryTest {
             }
             fun load(value: Bundle) = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use {
                 remote.loadModel(it, value)
+            }
+            // A recognizer in another process owns the native slot. BUSY precedes admission,
+            // so offering the very same ID and deadline when it releases the slot is safe.
+            checkNotNull(OrionHeavyWorkReservation.tryAcquire(app)).use {
+                assertEquals("BUSY", load(spec).getString("status"))
+                assertEquals("NOT_FOUND", remote.getRequestStatus(id).getString("status"))
+                assertEquals("UNLOADED", remote.getStatus().getString("status"))
             }
             assertEquals("ACCEPTED", load(spec).getString("status"))
             val clock = AndroidOrionClock(app.contentResolver)

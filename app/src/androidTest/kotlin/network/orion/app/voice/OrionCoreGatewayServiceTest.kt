@@ -24,6 +24,28 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class OrionCoreGatewayServiceTest {
+    @Test fun aDuplicateDeliveryRestoresThePreviewOfTheSameForegroundTurn() = runBlocking {
+        val app = ApplicationProvider.getApplicationContext<network.orion.app.OrionApplication>()
+        val runtime = checkNotNull(app.mainRuntime)
+        val client = OrionBoundVoiceCoreClient(app)
+        val session = UUID.randomUUID()
+        val output = kotlinx.coroutines.flow.MutableStateFlow<String?>(null)
+        try {
+            assertEquals(VoiceCoreConnectionState.CONNECTED, client.connect())
+            withTimeout(30_000) { while (!client.healthCheck()) delay(100) }
+            val request = VoiceUtteranceRequest(IpcSchemaVersion(1), UUID.randomUUID(), session,
+                "bateria", true, "pt-BR", AndroidOrionClock(app.contentResolver).wallNow(),
+                OrionVoiceSource.PUSH_TO_TALK, 0, UUID.randomUUID())
+            assertEquals(OrionVoiceAdmission.ACCEPTED, client.submitUtterance(request))
+            runtime.voiceTranscriptPreview.watch(session, output)
+            assertEquals(OrionVoiceAdmission.DUPLICATE_REQUEST, client.submitUtterance(request))
+            assertEquals(request.text, output.value)
+        } finally {
+            runtime.voiceTranscriptPreview.stop(session)
+            client.disconnect()
+        }
+    }
+
     @Test fun privateMainGatewayNegotiatesAndReportsReadiness() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Context>()
         val component = ComponentName(app, OrionCoreGatewayService::class.java)

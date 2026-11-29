@@ -13,4 +13,6 @@ interface IOrionVoiceCoreGateway {
     boolean registerVoiceCallback(int protocolMajor, String requestId, IOrionVoiceCallback callback);
     void unregisterVoiceCallback(IOrionVoiceCallback callback);
     boolean healthCheck(int protocolMajor);
+    long getTranscriptHistoryRevision(int protocolMajor, int protocolMinor);
+    String archiveTranscript(int protocolMajor, int protocolMinor, long consentRevision, in Bundle request);
 }

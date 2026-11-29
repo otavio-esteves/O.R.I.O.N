@@ -5,8 +5,12 @@ import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import java.time.Instant
+import java.time.ZoneId
 import java.util.UUID
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.runBlocking
+import network.orion.app.voice.OrionAmbientCommitment
+import network.orion.app.voice.OrionAmbientReminderReview
 import network.orion.core.actions.*
 import network.orion.core.commands.reminders.*
 import network.orion.core.common.process.OrionProcessRole
@@ -61,6 +65,29 @@ class OrionReminderKernelTest {
         return pending.wire(ActionConfirmationBinding(clock).recordConfirmation(stored.request, wall.plusSeconds(60)))
     }
     private fun count(table: String) = db.openHelper.readableDatabase.query("SELECT count(*) FROM $table").use { it.moveToFirst(); it.getInt(0) }
+
+    @Test fun ambientNoonDraftBecomesAnExactReminderAfterConfirmation() = runBlocking {
+        wall = Instant.parse("2026-11-05T14:37:00Z")
+        val zone = ZoneId.of("America/Sao_Paulo")
+        val commitment = checkNotNull(OrionAmbientCommitment.parseForReview("Tenho uma reunião meio dia", wall, zone))
+        val review = OrionAmbientReminderReview(clock)
+        assertTrue(review.offer(commitment, wall, UUID.randomUUID(), UUID.randomUUID()))
+        val draft = checkNotNull(review.draft.value)
+        assertEquals(0, count("orion_action_requests"))
+        assertEquals(0, count("orion_reminders"))
+
+        val gateway = OrionReminderUiGateway(channel, { kernel }, clock)
+        assertEquals(CreateReminderResult.QUEUED, gateway.create(draft))
+        val pending = gateway.pending().single()
+        assertTrue(checkNotNull(pending.title).contains("12:00:00.000 -03:00"))
+        assertEquals(0, count("orion_reminders"))
+        assertEquals(ReminderOperationOutcome.APPLIED, gateway.confirm(pending.actionId, pending.version))
+        val reminder = checkNotNull(gateway.list(GetReminders())).items.single()
+        assertEquals("Reunião", reminder.title)
+        assertEquals(Instant.parse("2026-11-05T15:00:00Z"), reminder.scheduledAt)
+        assertEquals(zone.id, reminder.zoneId)
+    }
+
     @Test fun gatedQueuePersistsAndOnlyPreparesAfterRelease() {
         barrier.beginRecovery()
         assertEquals(ReminderOperationOutcome.QUEUED, kernel.submit(wire(), command.idempotencyKey))

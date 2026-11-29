@@ -153,20 +153,14 @@ internal class OrionTaskKernel(private val db: OrionDatabase, encryption: OrionF
 
     fun diagnostics(): network.orion.core.health.TaskQueueDiagnostics {
         fun count(sql: String) = db.openHelper.readableDatabase.query(sql).use { it.moveToFirst(); it.getInt(0) }
-        val (stored, queued) = db.openHelper.readableDatabase.query(
-            "SELECT count(*), count(CASE WHEN status = 'QUEUED' THEN 1 END) FROM orion_ingress_envelopes",
-        ).use { cursor ->
-            check(cursor.moveToFirst())
-            cursor.getInt(0) to cursor.getInt(1)
-        }
         return network.orion.core.health.TaskQueueDiagnostics(
-            queued,
+            count("SELECT count(*) FROM orion_ingress_envelopes WHERE status = 'QUEUED'"),
             count("SELECT count(*) FROM orion_action_requests WHERE status = 'NEEDS_CONFIRMATION'"),
             count("SELECT count(*) FROM orion_action_requests WHERE status = 'RUNNING'"),
             count("SELECT count(*) FROM orion_action_requests WHERE status = 'UNKNOWN'"),
             count("SELECT count(*) FROM orion_action_requests WHERE status IN ('MANUAL_REVIEW', 'CONFIRMED')"),
             count("SELECT count(*) FROM orion_domain_event_outbox WHERE status != 'DELIVERED'"),
-            OrionIngressCapacity(stored, OrionIngressDao.MAX_STORED_ROWS))
+            OrionIngressCapacity(db.ingress().generalCapacityUsed(), OrionIngressDao.MAX_STORED_ROWS))
     }
 
     fun recoverActions() {
@@ -205,7 +199,7 @@ internal class OrionTaskKernel(private val db: OrionDatabase, encryption: OrionF
                 val task = (OrionCreateTaskPreparer.prepare(CreateTask(taskId, args.getString("title"), key, trace))
                     as? CreateTaskPreparation.Ready)?.task ?: return@mapNotNull unreadable()
                 if (stored.request != OrionCreateTaskActionStore.normalized(id, task, stored.request.policyVersion)) return@mapNotNull unreadable()
-                OrionTaskPending(TaskConfirmation(id, stored.version, TaskOperation.CREATE, task.title),
+                OrionTaskPending(TaskConfirmation(id, stored.version, TaskOperation.CREATE, task.title, targetId = taskId),
                     create = OrionTaskActionPreview(task, id, stored.version, fp, stored.request.policyVersion, stored.status))
             } else {
                 val op = if (row.skill == "task.complete") TaskStatusOperation.COMPLETE else TaskStatusOperation.CANCEL
@@ -215,7 +209,7 @@ internal class OrionTaskKernel(private val db: OrionDatabase, encryption: OrionF
                 if (stored.request != OrionTaskStatusActionStore.normalized(id, change, stored.request.policyVersion)) return@mapNotNull unreadable()
                 val current = query.find(taskId)
                 val title = current?.title?.takeIf { current.state == TaskState.OPEN && current.version == change.expectedVersion }
-                OrionTaskPending(TaskConfirmation(id, stored.version, TaskOperation.valueOf(op.name), title),
+                OrionTaskPending(TaskConfirmation(id, stored.version, TaskOperation.valueOf(op.name), title, targetId = taskId),
                     change = OrionTaskStatusActionPreview(change, id, stored.version, fp, stored.request.policyVersion, stored.status))
             }
         } catch (_: org.json.JSONException) { unreadable() } catch (_: IllegalArgumentException) { unreadable() }

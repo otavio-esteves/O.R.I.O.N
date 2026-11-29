@@ -34,7 +34,7 @@ data class OrionInferenceResourcePlan(
         require(tier.isNotBlank() && maxThreads > 0 && maxContext > 0 && maxTokens > 0)
         require(keepAliveMs >= 0 && processBudgetBytes > 0 && aggregateBudgetBytes > 0)
         require(systemReserveBytes >= 0 && minimumBatteryPercent in 1..100)
-        require(maxThermalStatus in 0..2) // Android NONE..MODERATE; never permit SEVERE+.
+        require(maxThermalStatus in 0..2) // Ceiling for ordinary admission without interactive consent.
     }
 }
 
@@ -95,11 +95,13 @@ class OrionMinimumResourceGovernor(
 
     fun evaluate(): OrionResourceDecision = observe(null)
 
-    @Synchronized private fun observe(requestedModel: InferenceModelProfile?): OrionResourceDecision = try {
+    fun evaluateInteractive(acknowledged: OrionPowerChoice): OrionResourceDecision = observe(null, acknowledged)
+
+    @Synchronized private fun observe(requestedModel: InferenceModelProfile?, acknowledged: OrionPowerChoice? = null): OrionResourceDecision = try {
         val raw = observations()
         if (raw == null) denied(OrionResourceBlock.OBSERVATION_UNAVAILABLE)
         // Bound the copy itself, not only the resulting policy state.
-        else decide(raw.copy(recentExits = raw.recentExits?.take(MAX_EXIT_SIGNALS + 1)), requestedModel)
+        else decide(raw.copy(recentExits = raw.recentExits?.take(MAX_EXIT_SIGNALS + 1)), requestedModel, acknowledged)
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (interrupted: InterruptedException) {
@@ -108,7 +110,7 @@ class OrionMinimumResourceGovernor(
         denied(OrionResourceBlock.OBSERVATION_UNAVAILABLE)
     }
 
-    private fun decide(sample: OrionResourceObservation, requestedModel: InferenceModelProfile?): OrionResourceDecision {
+    private fun decide(sample: OrionResourceObservation, requestedModel: InferenceModelProfile?, acknowledged: OrionPowerChoice?): OrionResourceDecision {
         val exits = sample.recentExits ?: emptyList()
         fun block(reason: OrionResourceBlock, risk: MemoryRisk = MemoryRisk.UNKNOWN, headroom: Long? = null) =
             OrionResourceDecision(reason, null, risk, headroom, sample.sampledAt, exits)
@@ -151,9 +153,8 @@ class OrionMinimumResourceGovernor(
         val process = sample.processMemoryBytes
         val aggregate = sample.aggregateAppMemoryBytes
         val system = sample.systemAvailableMemoryBytes
-        if (sample.batteryPercent == null || sample.batteryPercent !in 0..100 ||
-            sample.thermalStatus == null || sample.thermalStatus !in 0..6 ||
-            sample.foreground == null || sample.powerSave == null ||
+        val unknownEnergy = sample.batteryPercent !in 0..100 || sample.thermalStatus !in 0..6 || sample.powerSave == null
+        if ((acknowledged == null && unknownEnergy) || sample.foreground == null ||
             sample.importance == OrionProcessImportance.UNKNOWN || sample.memoryPressure == OrionMemoryPressure.UNKNOWN ||
             process == null || process < 0 || aggregate == null || aggregate < process || system == null || system < 0)
             return block(OrionResourceBlock.OBSERVATION_INVALID)
@@ -168,10 +169,16 @@ class OrionMinimumResourceGovernor(
             return block(OrionResourceBlock.BACKGROUND, MemoryRisk.LOW, headroom)
         val policy = OrionResourceProfiles.select(sample.batteryPercent, sample.thermalStatus, sample.powerSave,
             sample.memoryPressure, backgroundRestricted = null)
-        if (policy.profile == OrionResourceProfile.CRITICAL || sample.batteryPercent < plan.minimumBatteryPercent)
-            return block(OrionResourceBlock.BATTERY, MemoryRisk.LOW, headroom)
-        if (sample.thermalStatus > plan.maxThermalStatus) return block(OrionResourceBlock.THERMAL, MemoryRisk.LOW, headroom)
-        if (sample.powerSave) return block(OrionResourceBlock.POWER_SAVER, MemoryRisk.LOW, headroom)
+        if (acknowledged == null) {
+            if (policy.profile == OrionResourceProfile.CRITICAL || sample.batteryPercent!! < plan.minimumBatteryPercent)
+                return block(OrionResourceBlock.BATTERY, MemoryRisk.LOW, headroom)
+            if (sample.thermalStatus!! > plan.maxThermalStatus) return block(OrionResourceBlock.THERMAL, MemoryRisk.LOW, headroom)
+            if (sample.powerSave == true) return block(OrionResourceBlock.POWER_SAVER, MemoryRisk.LOW, headroom)
+        } else if (acknowledged == OrionPowerChoice.NO_WARNING) {
+            if (sample.batteryPercent !in 21..100) return block(OrionResourceBlock.BATTERY, MemoryRisk.LOW, headroom)
+            if (sample.thermalStatus !in 0..1) return block(OrionResourceBlock.THERMAL, MemoryRisk.LOW, headroom)
+            if (sample.powerSave != false) return block(OrionResourceBlock.POWER_SAVER, MemoryRisk.LOW, headroom)
+        }
         if (sample.requestedThreads !in 1..plan.maxThreads || sample.requestedContext !in 1..plan.maxContext ||
             sample.requestedTokens !in 1..plan.maxTokens) return block(OrionResourceBlock.REQUEST_LIMITS, MemoryRisk.LOW, headroom)
         val activePlan = plan.copy(keepAliveMs = policy.limitKeepAlive(plan.keepAliveMs))

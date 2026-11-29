@@ -3,11 +3,35 @@
 import importlib.util
 from pathlib import Path
 import unittest
+from unittest.mock import patch
+from xml.etree.ElementTree import Element
 
 spec = importlib.util.spec_from_file_location(
     'orion_runtime_harness', Path(__file__).with_name('verify-foundation-runtime.py'))
 harness = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(harness)
+
+
+class FoundationNavigationTest(unittest.TestCase):
+    def test_open_archive_resources_and_scroll_only_when_destination_is_offscreen(self):
+        def node(text, bounds, **attributes):
+            return Element('node', dict(text=text, bounds=bounds, package='network.orion', **attributes))
+
+        home = [node('Arquivo', '[160,20][240,60]')]
+        archive = [node('Recursos', '[10,90][120,150]')]
+        below_fold = [node('', '[0,80][240,480]', scrollable='true'), node('Diagnóstico', '[0,0][0,0]')]
+        destination = [node('Diagnóstico', '[10,320][230,360]')]
+        for requires_scroll in (False, True):
+            with self.subTest(requires_scroll=requires_scroll):
+                pages = iter([home, archive] + ([below_fold] if requires_scroll else []) + [destination])
+                commands = []
+                with patch.object(harness.time, 'sleep'):
+                    harness.open_diagnostics(lambda *args: commands.append(args), lambda: next(pages))
+                expected = [('shell', 'input', 'tap', '200', '40'), ('shell', 'input', 'tap', '65', '120')]
+                if requires_scroll:
+                    expected.append(('shell', 'input', 'swipe', '120', '380', '120', '180', '450'))
+                expected.append(('shell', 'input', 'tap', '120', '340'))
+                self.assertEqual(expected, commands)
 
 
 class ControlledProcessDeathTest(unittest.TestCase):

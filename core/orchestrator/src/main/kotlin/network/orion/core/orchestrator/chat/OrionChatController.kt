@@ -1,5 +1,6 @@
 package network.orion.core.orchestrator.chat
 
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.*
@@ -19,7 +20,7 @@ import network.orion.core.queries.tasks.GetTasks
 
 class OrionChatTurn(val id: UUID, val user: Boolean, val text: String, val proposal: CreateTask? = null,
     val origin: OrionMemoryOrigin = if (user) OrionMemoryOrigin.USER_DECLARED else OrionMemoryOrigin.SYSTEM_DERIVED,
-    val archiveId: UUID? = null, val usedSelectedMemory: Boolean = false) {
+    val archiveId: UUID? = null, val usedSelectedMemory: Boolean = false, val createdAt: Instant? = null) {
     override fun toString() = "OrionChatTurn(<redacted>)"
 }
 class OrionChatState(val turns: List<OrionChatTurn> = emptyList(), val draft: String = "",
@@ -33,7 +34,8 @@ class OrionChatState(val turns: List<OrionChatTurn> = emptyList(), val draft: St
  */
 class OrionChatController(private val scope: CoroutineScope, private val tasks: TaskGateway,
     private val device: DeviceInformationGateway, private val cortex: OrionChatCortex,
-    private val memory: OrionChatMemorySource = OrionChatMemorySource { emptyList() }) : AutoCloseable {
+    private val memory: OrionChatMemorySource = OrionChatMemorySource { emptyList() },
+    private val wallNow: (() -> Instant)? = null) : AutoCloseable {
     private val mutable = MutableStateFlow(OrionChatState())
     val state: StateFlow<OrionChatState> = mutable.asStateFlow()
     private var work: Job? = null
@@ -44,9 +46,11 @@ class OrionChatController(private val scope: CoroutineScope, private val tasks: 
     private fun patch(transform: (OrionChatState) -> OrionChatState) = mutable.update(transform)
     private fun append(user: Boolean, text: String, proposal: CreateTask? = null,
         origin: OrionMemoryOrigin = if (user) OrionMemoryOrigin.USER_DECLARED else OrionMemoryOrigin.SYSTEM_DERIVED,
-        usedSelectedMemory: Boolean = false) = patch {
-        OrionChatState((it.turns + OrionChatTurn(UUID.randomUUID(), user, text, proposal, origin, usedSelectedMemory = usedSelectedMemory)).takeLast(20), it.draft,
-            it.busy, it.cortex, it.notice, it.pending, it.canRetry)
+        usedSelectedMemory: Boolean = false) {
+        val turn = OrionChatTurn(UUID.randomUUID(), user, text, proposal, origin,
+            usedSelectedMemory = usedSelectedMemory, createdAt = wallNow?.invoke())
+        patch { OrionChatState((it.turns + turn).takeLast(20), it.draft,
+            it.busy, it.cortex, it.notice, it.pending, it.canRetry) }
     }
     private fun status(busy: Boolean = state.value.busy, cortex: String = state.value.cortex,
         notice: String? = null, retry: Boolean = false, draft: String = "") = patch {
@@ -145,7 +149,7 @@ class OrionChatController(private val scope: CoroutineScope, private val tasks: 
         launchOperation {
             retryInput = null
             // Remove proposal before admission; an uncertain admission must never be retried as inference.
-            patch { OrionChatState(it.turns.map { t -> if (t.id == turnId) OrionChatTurn(t.id, false, t.text, origin = t.origin, usedSelectedMemory = t.usedSelectedMemory) else t },
+            patch { OrionChatState(it.turns.map { t -> if (t.id == turnId) OrionChatTurn(t.id, false, t.text, origin = t.origin, usedSelectedMemory = t.usedSelectedMemory, createdAt = t.createdAt) else t },
                 it.draft, it.busy, it.cortex, it.notice, it.pending, false) }
             submit(command); reload()
         }
@@ -212,34 +216,43 @@ class OrionChatController(private val scope: CoroutineScope, private val tasks: 
             status(cortex = "Contexto excedido", notice = "Pedido não cabe no orçamento seguro de contexto.", retry = true); return
         }
         status(cortex = "Gerando")
+        val plainText = model.promptStyle == OrionChatPromptStyle.PLAIN_TEXT
         val gate = AtomicBoolean(true); accepting = gate
         val buffer = StringBuilder()
-        val terminal = try {
+        val generation = try {
             cortex.generate(model, context.prompt, input.correlationId.toString()) { delta ->
                 synchronized(buffer) {
                     if (gate.get()) {
                         require(delta.length.toLong() + buffer.length <= OrionStructuredResponse.MAX_OUTPUT_BYTES) { "output bound" }
                         buffer.append(delta)
                         require(buffer.toString().toByteArray(Charsets.UTF_8).size <= OrionStructuredResponse.MAX_OUTPUT_BYTES) { "output bound" }
-                        val preview = OrionStructuredResponse.messagePreview(buffer.toString()).orEmpty()
+                        val raw = buffer.toString()
+                        val preview = if (plainText) OrionStructuredResponse.plainTextMessage(raw, input.text)?.text.orEmpty()
+                            else OrionStructuredResponse.messagePreview(raw).orEmpty()
                         patch { OrionChatState(it.turns, preview, it.busy, it.cortex, it.notice, it.pending, false) }
                     }
                 }
             }
         } finally { synchronized(buffer) { gate.set(false) } }
         currentCoroutineContext().ensureActive()
-        if (terminal != OrionChatTerminal.SUCCEEDED) {
-            status(cortex = when (terminal) {
+        val failure = generation.failureMessage
+        if (failure != null) {
+            status(cortex = when (generation.terminal) {
                 OrionChatTerminal.PROCESS_DIED -> "Cortex interrompido"
                 OrionChatTerminal.TIMED_OUT -> "Tempo esgotado"
                 OrionChatTerminal.CANCELLED -> "Cancelado"
-                else -> "Indisponível"
-            }, notice = "Resposta descartada. Nenhuma ferramenta foi executada. Você pode tentar uma nova inferência.", retry = true)
+                else -> if (generation.block == null) "Indisponível" else "Pausado"
+            }, notice = failure, retry = true)
             return
         }
-        val response = OrionStructuredResponse.parse(synchronized(buffer) { buffer.toString() }, input.inputId, input.correlationId)
+        val raw = synchronized(buffer) { buffer.toString() }
+        val response = if (plainText) OrionStructuredResponse.plainTextMessage(raw, input.text)
+            else OrionStructuredResponse.parse(raw, input.inputId, input.correlationId)
         if (response == null) {
-            status(cortex = "Resposta inválida", notice = "Saída inválida descartada. Nenhuma ferramenta foi executada.", retry = true); return
+            val notice = if (plainText) OrionStructuredResponse.PLAIN_TEXT_FAILURE_MESSAGE
+                else "O Cortex retornou uma resposta inválida. Tente novamente."
+            status(cortex = "Resposta inválida", notice = notice, retry = true)
+            return
         }
         retryInput = null
         status(cortex = "Sob demanda")

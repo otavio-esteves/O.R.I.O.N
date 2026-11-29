@@ -1,5 +1,6 @@
 package network.orion.data.tasks
 
+import java.time.Instant
 import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.UUID
@@ -35,7 +36,8 @@ class OrionTaskQuery(private val database: OrionDatabase, private val encryption
                         FieldCryptoFailure.KEY_INVALIDATED, FieldCryptoFailure.CRYPTO_UNAVAILABLE)) state = TaskContentState.KEY_UNAVAILABLE
                 }
             }
-            return TaskSummary(id, title, TaskState.valueOf(row.status.name), row.version, state)
+            return TaskSummary(id, title, TaskState.valueOf(row.status.name), row.version, state,
+                createdAt = Instant.ofEpochMilli(row.createdAt))
     }
 
     private fun decodeContent(id: UUID, bytes: ByteArray): String? {

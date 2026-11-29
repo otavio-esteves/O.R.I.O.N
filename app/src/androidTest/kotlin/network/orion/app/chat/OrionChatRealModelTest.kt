@@ -95,10 +95,10 @@ class OrionChatRealModelTest {
             val backend = object : OrionChatInferenceRuntime {
                 override fun configuration() = qwenChatModel(plan)
                 override fun newRequestId() = client.newRequestId().also { check(requestIds.add(it)) }
-                override suspend fun run(request: OrionInferenceRequest, model: OrionChatModel, onChunks: (List<OrionInferenceChunk>) -> Unit): OrionChatTerminal =
+                override suspend fun run(request: OrionInferenceRequest, model: OrionChatModel, onChunks: (List<OrionInferenceChunk>) -> Unit): OrionChatGeneration =
                     kotlinx.coroutines.withContext(Dispatchers.IO) {
                         checkNotNull(importer.openReadOnly(row.modelId)).use { fd ->
-                            client.runInference(row, fd, request, model.maxContextTokens, model.threads) { chunks ->
+                            val status = client.runInference(row, fd, request, model.maxContextTokens, model.threads) { chunks ->
                                 streamed.addAndGet(chunks.count { !it.textDelta.isNullOrEmpty() })
                                 onChunks(chunks)
                                 if (chunks.any { !it.textDelta.isNullOrEmpty() } && pauseNextDelta.compareAndSet(true, false)) {
@@ -113,7 +113,8 @@ class OrionChatRealModelTest {
                                     }
                                     check(target.pid != Process.myPid()); Process.killProcess(target.pid)
                                 }
-                            }.terminal.chatTerminal()
+                            }
+                            OrionChatGeneration(status.terminal.chatTerminal())
                         }
                     }
             }
@@ -137,11 +138,11 @@ class OrionChatRealModelTest {
             fun send(text: String) {
                 compose.waitUntil(15_000) { !checkNotNull(controller).state.value.busy }
                 val oldUserIds = checkNotNull(controller).state.value.turns.filter { it.user }.map { it.id }.toSet()
-                scroll("Mensagem"); compose.onNodeWithTag("orion_chat_input").assertIsEnabled().performTextReplacement(text)
-                scroll("Enviar")
+                compose.onNodeWithTag("orion_chat").performScrollToNode(hasTestTag("orion_chat_input")); compose.onNodeWithTag("orion_chat_input").assertIsEnabled().performTextReplacement(text)
+                compose.onNodeWithTag("orion_chat").performScrollToNode(hasContentDescription("Enviar mensagem"))
                 // Exercise the button's accessibility action. IME viewport animations can move
                 // its touch coordinates between scroll and injection on a slow emulator.
-                compose.onNodeWithText("Enviar").assertIsEnabled().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { assertTrue(it()) }
+                compose.onNodeWithContentDescription("Enviar mensagem").assertIsEnabled().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { assertTrue(it()) }
                 // Observe admission before completion: a fast query can finish between frames,
                 // and an old idle snapshot must never count as the new click's completion.
                 try {
@@ -161,8 +162,8 @@ class OrionChatRealModelTest {
             assertTrue("Greeting must answer the request, not copy a schema placeholder",
                 checkNotNull(controller).state.value.turns.last().text.contains("olá", ignoreCase = true))
             pauseNextDelta.set(true)
-            scroll("Mensagem"); compose.onNodeWithTag("orion_chat_input").performTextInput("Diga olá novamente.")
-            scroll("Enviar"); compose.onNodeWithText("Enviar").performClick()
+            compose.onNodeWithTag("orion_chat").performScrollToNode(hasTestTag("orion_chat_input")); compose.onNodeWithTag("orion_chat_input").performTextInput("Diga olá novamente.")
+            compose.onNodeWithTag("orion_chat").performScrollToNode(hasContentDescription("Enviar mensagem")); compose.onNodeWithContentDescription("Enviar mensagem").performClick()
             compose.waitUntil(150_000) { deltaPaused.count == 0L }
             scroll("Cancelar"); compose.onNodeWithText("Cancelar").performClick(); releaseDelta.countDown()
             compose.waitUntil(15_000) { !checkNotNull(controller).state.value.busy }

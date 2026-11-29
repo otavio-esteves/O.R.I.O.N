@@ -1,95 +1,76 @@
 package network.orion.app.tasks
 
-import androidx.compose.ui.semantics.SemanticsProperties
-import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import java.util.UUID
 import network.orion.app.MainActivity
 import network.orion.app.OrionApplication
+import network.orion.app.openOrionDestination
 import org.junit.Rule
 import org.junit.Test
 
 class OrionTaskScreenTest {
     @get:Rule val compose = createAndroidComposeRule<MainActivity>()
-    private fun ready() {
-        compose.waitUntil(10_000) {
-            compose.activity.hasWindowFocus() && compose.onAllNodesWithTag("orion_tasks").fetchSemanticsNodes().singleOrNull()?.config
-                ?.getOrNull(SemanticsProperties.StateDescription) == "Tarefas atualizadas"
-        }
+
+    private fun waitFor(matcher: SemanticsMatcher) {
+        compose.waitUntil(15_000) { compose.activity.hasWindowFocus() && compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty() }
     }
-    private fun within(title: String, tag: String) = hasTestTag(tag) and hasAnyDescendant(hasText(title))
-    private fun click(label: String, title: String? = null, tag: String = "orion_task_confirmation") {
-        ready()
-        val target = if (title == null) hasText(label) else hasText(label) and hasAnyAncestor(within(title, tag))
-        try {
-            // An idle first frame after recreation can precede the asynchronous pending read.
-            // Only retry absence of the same exact scoped selector; never replay a click.
-            var missing: AssertionError? = null
-            try {
-                compose.waitUntil(10_000) {
-                    try {
-                        compose.onNode(hasScrollToIndexAction()).performScrollToNode(target)
-                        true
-                    } catch (failure: AssertionError) {
-                        if (!failure.message.orEmpty().startsWith("No node found that matches")) throw failure
-                        missing = failure
-                        false
-                    }
-                }
-            } catch (timeout: ComposeTimeoutException) {
-                throw missing ?: timeout
-            }
-            compose.onNode(target).assertIsEnabled().performClick()
-        } catch (failure: AssertionError) {
-            if (title != null) {
-                try {
-                    val runtime = checkNotNull((compose.activity.application as OrionApplication).mainRuntime)
-                    val selected = kotlinx.coroutines.runBlocking(kotlinx.coroutines.Dispatchers.IO) {
-                        runtime.taskKernel?.pending().orEmpty()
-                    }
-                    androidx.test.platform.app.InstrumentationRegistry.getInstrumentation().sendStatus(0, android.os.Bundle().apply {
-                        putString("orion_ui_pending_total", selected.size.toString())
-                        putString("orion_ui_pending_fixture_matches", selected.count { it.display.title == title }.toString())
-                        putString("orion_ui_pending_unreadable", selected.count { it.display.title == null }.toString())
-                    })
-                } catch (_: Exception) { /* The original UI assertion remains the failure. */ }
-            }
-            throw failure
+
+    private fun create(title: String, recreate: Boolean = false) {
+        compose.openOrionDestination("Tarefas")
+        val create = hasText("Criar tarefa") and hasClickAction()
+        compose.onNodeWithTag("orion_archive").performScrollToNode(create)
+        compose.onNode(create).performClick()
+        compose.onNodeWithContentDescription("Tarefa").performTextInput(title)
+        compose.onNodeWithTag("orion_command_submit").performScrollTo().performClick()
+        waitFor(hasTestTag("orion_bound_summary"))
+        compose.onNodeWithTag("orion_bound_summary").assertTextEquals(title)
+        compose.onNodeWithTag("orion_archive_detail").assertDoesNotExist()
+        if (recreate) {
+            compose.activityRule.scenario.recreate()
+            waitFor(hasTestTag("orion_bound_summary"))
+            compose.onNodeWithTag("orion_bound_summary").assertTextEquals(title)
         }
-        ready()
-        if (label.startsWith("Confirmar")) {
-            compose.onNode(hasScrollToIndexAction()).performScrollToIndex(0)
-            try { compose.onNodeWithText("Alteração concluída.").assertExists() }
-            catch (failure: AssertionError) { throw AssertionError(compose.onRoot().printToString(maxDepth = 8), failure) }
-        }
+        compose.onNodeWithText("Confirmar criação").performScrollTo().performClick()
+        waitFor(hasTestTag("orion_archive_detail") and hasAnyDescendant(hasText(title)))
     }
-    private fun type(title: String) {
-        ready()
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Título da tarefa"))
-        compose.onNodeWithText("Título da tarefa").performTextInput(title)
+
+    private fun detailAction(label: String) {
+        val match = (hasText(label) or hasContentDescription(label)) and hasClickAction()
+        compose.onNodeWithTag("orion_archive_detail").performScrollToNode(match)
+        waitFor(match and isEnabled())
+        compose.onNode(match and isEnabled()).performClick()
     }
+
     @Test fun taskRequiresExplicitConfirmationAndSurvivesRecreationBeforeCompletion() {
         compose.waitUntil(30_000) {
             checkNotNull((compose.activity.application as OrionApplication).mainRuntime).taskStartupBarrier.isOpen()
         }
-        compose.onNodeWithText("Tarefas", useUnmergedTree = true).performClick()
-        val first = "Revisão UI ${java.util.UUID.randomUUID()}"
-        val second = "Cancelar UI ${java.util.UUID.randomUUID()}"
-        type(first)
-        click("Preparar criação")
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(within(first, "orion_task_confirmation"))
-        compose.onNode(within(first, "orion_task_row")).assertDoesNotExist()
-        compose.activityRule.scenario.recreate()
-        ready()
-        click("Confirmar criação", first)
-        click("Concluir", first, "orion_task_row")
-        click("Confirmar conclusão", first)
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Concluída") and hasAnyAncestor(within(first, "orion_task_row")))
-        type(second)
-        click("Preparar criação")
-        click("Confirmar criação", second)
-        click("Cancelar tarefa", second, "orion_task_row")
-        click("Confirmar cancelamento", second)
-        compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText("Cancelada") and hasAnyAncestor(within(second, "orion_task_row")))
+        val first = "Revisão UI ${UUID.randomUUID()}"
+        create(first, recreate = true)
+        detailAction("Marcar como concluída")
+        waitFor(hasContentDescription("Confirmar conclusão"))
+        // Leave the detail before deciding. The Archive must recover the selected
+        // pending operation beside the still-open record with the same title.
+        compose.openOrionDestination("Tarefas")
+        val pending = hasText(first) and hasText("Concluir tarefa") and hasClickAction()
+        waitFor(pending)
+        compose.onNodeWithContentDescription(first).assertIsOff()
+        compose.onNode(pending).performClick()
+        compose.onNodeWithText("Confirmar").performClick()
+        compose.waitUntil(15_000) { compose.onAllNodesWithText("Alteração concluída.").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Fechar").performClick()
+        compose.waitUntil(15_000) {
+            compose.onAllNodes(hasContentDescription(first) and isOn()).fetchSemanticsNodes().isNotEmpty()
+        }
+        create("Cancelar UI ${UUID.randomUUID()}")
+        detailAction("Cancelar tarefa")
+        waitFor(hasText("Certeza?"))
+        detailAction("Descartar pedido")
+        waitFor(hasText("Pedido descartado."))
+        detailAction("Cancelar tarefa")
+        waitFor(hasText("Certeza?"))
+        detailAction("Confirmar cancelamento")
+        waitFor(hasText("Tarefa cancelada."))
     }
 }

@@ -1,5 +1,6 @@
 package network.orion.app.adaptive
 
+import network.orion.app.openOrionDestination
 import android.app.NotificationManager
 import android.content.Context
 import androidx.compose.ui.test.assertIsOff
@@ -84,7 +85,8 @@ class OrionAdaptiveIntelligenceTest {
         migration.createDatabase(dbName, 12).use {
             it.execSQL("INSERT INTO orion_sentinel_consent (id, enabled, version, evaluationFloor) VALUES (1, 1, 7, 100)")
         }
-        migration.runMigrationsAndValidate(dbName, 13, true, OrionDatabaseMigrations.MIGRATION_12_13).close()
+        migration.runMigrationsAndValidate(dbName, 14, true, OrionDatabaseMigrations.MIGRATION_12_13,
+            OrionDatabaseMigrations.MIGRATION_13_14).close()
         val db = Room.databaseBuilder(context, OrionDatabase::class.java, dbName).build()
         try {
             val consent = checkNotNull(db.sentinel().consent())
@@ -247,13 +249,15 @@ class OrionAdaptiveIntelligenceTest {
         val label = "Personalização adaptativa"
         val enabled = hasText(label) and isEnabled()
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Ajustes", useUnmergedTree = true).performClick()
+            compose.openOrionDestination("Ajustes")
+            compose.onNodeWithText("Memória").performClick()
             compose.waitUntil(15_000) { compose.onAllNodes(enabled).fetchSemanticsNodes().size == 1 }
             compose.onNode(enabled).performScrollTo().assertIsOff().performClick()
             compose.waitUntil(15_000) { compose.onAllNodes(enabled and isOn()).fetchSemanticsNodes().size == 1 }
-            compose.onNodeWithText("Diagnóstico", useUnmergedTree = true).performClick()
+            compose.openOrionDestination("Diagnóstico")
             compose.onNodeWithText("$label: ativada").performScrollTo()
-            compose.onNodeWithText("Ajustes", useUnmergedTree = true).performClick()
+            compose.openOrionDestination("Ajustes")
+            compose.onNodeWithText("Memória").performClick()
             compose.onNode(enabled).performScrollTo().performClick()
             compose.waitUntil(15_000) { compose.onAllNodes(enabled and isOn()).fetchSemanticsNodes().isEmpty() &&
                 compose.onAllNodes(enabled).fetchSemanticsNodes().size == 1 }

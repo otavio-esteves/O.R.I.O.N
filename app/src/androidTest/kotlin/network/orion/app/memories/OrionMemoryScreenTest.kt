@@ -29,6 +29,7 @@ class OrionMemoryScreenTest {
         var request:CreateMemory?=null
         var pending:MemoryConfirmation?=null
         val gateway=object:MemoryGateway {
+            override suspend fun find(id: UUID) = row?.takeIf { it.memoryId == id }
             override suspend fun archives(): List<ConversationArchive> = emptyList()
             override suspend fun archived(request: GetArchivedConversation): network.orion.core.model.OrionConversationTranscript? = null
             override suspend fun search(request: SearchMemories): MemorySearchPage? = null
@@ -56,8 +57,8 @@ class OrionMemoryScreenTest {
             override suspend fun processPending()=0
         }
         compose.activityRule.scenario.onActivity { activity -> activity.setContent { MaterialTheme { MemoriesScreen(gateway) } } }
-        compose.onNodeWithText("O que você quer lembrar?").performTextInput("Preferência pessoal de teste")
-        compose.onNodeWithText("Preparar memória").performClick()
+        compose.onNodeWithText("O que você quer guardar?").performTextInput("Preferência pessoal de teste")
+        compose.onNodeWithText("Revisar memória").performClick()
         compose.waitUntil(10_000) { compose.onAllNodesWithText("Guardar esta memória pessoal?").fetchSemanticsNodes().isNotEmpty() }
         assertEquals(0,confirms.get()); assertNull(row)
         compose.onNodeWithText("Confirmar memória").performScrollTo().performClick()
@@ -75,6 +76,7 @@ class OrionMemoryScreenTest {
         val reads=AtomicInteger()
         val row=MemorySummary(UUID.randomUUID(),"Memória restaurada",MemoryState.ACTIVE,0,MemoryContentState.READABLE,declared)
         val gateway=object:MemoryGateway {
+            override suspend fun find(id: UUID) = row.takeIf { available.value && it.memoryId == id }
             override suspend fun archives(): List<ConversationArchive> = emptyList()
             override suspend fun archived(request: GetArchivedConversation): network.orion.core.model.OrionConversationTranscript? = null
             override suspend fun search(request: SearchMemories): MemorySearchPage? = null
@@ -89,9 +91,9 @@ class OrionMemoryScreenTest {
         }
         compose.activityRule.scenario.onActivity { activity -> activity.setContent { MaterialTheme { MemoriesScreen(gateway,version.value) } } }
         compose.waitUntil(10_000) { reads.get()>0 }
-        compose.onNodeWithText("O que você quer lembrar?").performTextInput("Rascunho transitório")
+        compose.onNodeWithText("O que você quer guardar?").performTextInput("Rascunho transitório")
         compose.runOnIdle { available.value=true; version.value=Instant.EPOCH }
         compose.waitUntil(10_000) { reads.get()>=2 && compose.onAllNodesWithText("Memória restaurada").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("O que você quer lembrar?").assertTextContains("Rascunho transitório")
+        compose.onNodeWithText("O que você quer guardar?").assertTextContains("Rascunho transitório")
     }
 }

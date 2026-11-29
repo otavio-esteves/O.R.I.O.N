@@ -42,6 +42,7 @@ internal class OrionMemoryUiGateway(private val channel: OrionMemoryAdmissionOwn
         }
     }
 
+    override suspend fun find(id: UUID): MemorySummary? = withContext(Dispatchers.IO) { kernel()?.query?.find(id) }
     override suspend fun list(request: GetMemories): MemoryPage? = withContext(Dispatchers.IO) { kernel()?.query?.get(request) }
     override suspend fun search(request: SearchMemories): MemorySearchPage? =
         withContext(Dispatchers.IO) { kernel()?.query?.search(request) }

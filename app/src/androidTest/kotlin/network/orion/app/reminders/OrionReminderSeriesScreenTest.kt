@@ -34,7 +34,7 @@ class OrionReminderSeriesScreenTest {
         val old = FakeReminderGateway(reminder)
         val delivery = FakeDeliveryGateway(reminder)
         compose.activityRule.scenario.onActivity { activity ->
-            activity.setContent { MaterialTheme { RemindersScreen(old, deliveryGateway = delivery) } }
+            activity.setContent { MaterialTheme { RemindersScreen(old, deliveryGateway = delivery, archiveTools = true, recordId = reminder.reminderId) } }
         }
         ready()
         click("Repetir diariamente: 7 alertas")
@@ -122,6 +122,7 @@ class OrionReminderSeriesScreenTest {
     }
 
     private class FakeReminderGateway(private val reminder: ReminderSummary) : ReminderGateway {
+        override suspend fun find(id: UUID) = reminder.takeIf { it.reminderId == id }
         @Volatile var mutations = 0
         override fun prepareCreate(id: UUID, title: String, afterMinutes: Long, key: UUID, trace: UUID): CreateReminder? = null
         override fun prepareSnooze(id: UUID, version: Long, currentScheduledAt: Instant,

@@ -7,21 +7,31 @@ import android.os.Bundle
 import android.os.Process
 import android.os.RemoteCallbackList
 import android.os.RemoteException
+import android.util.Log
+import java.time.ZoneId
 import java.util.UUID
 import kotlin.time.TimeSource
 import kotlinx.coroutines.*
 import network.orion.app.OrionApplication
+import network.orion.app.BuildConfig
 import network.orion.core.ipc.OrionIpcProtocol
+import network.orion.core.ipc.OrionVoiceSource
 import network.orion.core.ipc.VoiceCoreResponse
+import network.orion.core.ipc.VoiceUtteranceRequest
+import network.orion.core.time.AndroidOrionClock
 import network.orion.voice.ipc.*
+import network.orion.voice.service.OrionAmbientListening
 
 /** Private versioned transport. The MAIN runtime owns the durable, encrypted admission. */
 class OrionCoreGatewayService : Service() {
     private val core get() = (application as OrionApplication).mainRuntime
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val callbacks = RemoteCallbackList<IOrionVoiceCallback>()
-    private class Subscriber(val id: UUID, var lastSequence: Long = -1) {
-        val registeredAt = TimeSource.Monotonic.markNow()
+    internal class Subscriber(val id: UUID, timeSource: TimeSource = TimeSource.Monotonic) {
+        var lastSequence = -1L
+        private val registeredAt = timeSource.markNow()
+
+        fun expired() = registeredAt.elapsedNow().inWholeMilliseconds >= ORION_VOICE_CALLBACK_TIMEOUT_MILLIS
     }
     private val pump = kotlinx.coroutines.channels.Channel<Unit>(kotlinx.coroutines.channels.Channel.CONFLATED)
 
@@ -49,7 +59,7 @@ class OrionCoreGatewayService : Service() {
     private val endpoint = object : IOrionVoiceCoreGateway.Stub() {
         override fun getProtocolVersion(): IntArray {
             enforceAppCaller()
-            val local = OrionIpcProtocol.CURRENT
+            val local = OrionVoiceCoreProtocol.CURRENT
             return intArrayOf(local.protocolMajor, local.protocolMinor)
         }
 
@@ -63,9 +73,19 @@ class OrionCoreGatewayService : Service() {
             enforceAppCaller()
             if (!compatible(protocolMajor)) return OrionVoiceAdmission.PROTOCOL_MISMATCH.name
             val decoded = OrionVoiceWire.readRequest(request) ?: return OrionVoiceAdmission.REJECTED_INVALID.name
-            val result = core?.voiceIngress?.submit(decoded) ?: OrionVoiceAdmission.CORE_UNAVAILABLE
-            if (result in setOf(OrionVoiceAdmission.ACCEPTED, OrionVoiceAdmission.QUEUED_DURING_RECOVERY))
-                pump.trySend(Unit)
+            if (decoded.source == OrionVoiceSource.AMBIENT_QUALIFICATION) return qualifyObservation(decoded).name
+            val runtime = core
+            val result = runtime?.voiceIngress?.submit(decoded) ?: OrionVoiceAdmission.CORE_UNAVAILABLE
+            when (result) {
+                OrionVoiceAdmission.ACCEPTED, OrionVoiceAdmission.QUEUED_DURING_RECOVERY,
+                OrionVoiceAdmission.DUPLICATE_REQUEST -> {
+                    runtime?.voiceTranscriptPreview?.publish(decoded)
+                    pump.trySend(Unit)
+                }
+                // A successful transcription is still useful in the open turn when the Core cannot answer.
+                OrionVoiceAdmission.CORE_UNAVAILABLE -> runtime?.voiceTranscriptPreview?.publish(decoded)
+                else -> Unit
+            }
             return result.name
         }
 
@@ -105,19 +125,50 @@ class OrionCoreGatewayService : Service() {
             enforceAppCaller()
             return compatible(protocolMajor) && core?.health?.value?.core?.readiness?.isStartupBarrierOpen == true
         }
+
+        override fun getTranscriptHistoryRevision(protocolMajor: Int, protocolMinor: Int): Long {
+            enforceAppCaller()
+            if (!supportsTranscriptHistory(protocolMajor, protocolMinor)) return -1L
+            return core?.transcriptHistory?.value?.revision() ?: -1L
+        }
+
+        override fun archiveTranscript(protocolMajor: Int, protocolMinor: Int, consentRevision: Long, request: Bundle): String {
+            enforceAppCaller()
+            if (!supportsTranscriptHistory(protocolMajor, protocolMinor)) return OrionTranscriptArchiveResult.UNAVAILABLE.name
+            val decoded = OrionVoiceWire.readRequest(request) ?: return OrionTranscriptArchiveResult.INVALID.name
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED ||
+                (decoded.source == OrionVoiceSource.AMBIENT_QUALIFICATION && !OrionAmbientListening.eligible(this@OrionCoreGatewayService))) {
+                return OrionTranscriptArchiveResult.DISABLED.name
+            }
+            val history = core?.transcriptHistory?.value ?: return OrionTranscriptArchiveResult.UNAVAILABLE.name
+            val result = history.archive(decoded, consentRevision)
+            if (result == OrionTranscriptArchiveResult.QUEUED) history.drain()
+            return result.name
+        }
+    }
+
+    private fun qualifyObservation(request: VoiceUtteranceRequest): OrionVoiceAdmission {
+        if (!BuildConfig.ORION_AMBIENT_QUALIFICATION || !request.isFinalTranscript || request.locale != "pt-BR" ||
+            !OrionAmbientListening.eligible(this))
+            return OrionVoiceAdmission.REJECTED_INVALID
+        val now = AndroidOrionClock(contentResolver).wallNow()
+        if (request.capturedAt < now.minusSeconds(45) || request.capturedAt > now.plusSeconds(5))
+            return OrionVoiceAdmission.REJECTED_INVALID
+        val commitment = OrionAmbientCommitment.parseForReview(request.text, request.capturedAt, ZoneId.systemDefault())
+            ?: return OrionVoiceAdmission.REJECTED_INVALID
+        val runtime = core ?: return OrionVoiceAdmission.CORE_UNAVAILABLE
+        val result = runtime.offerAmbientReminderReview(commitment, request)
+        if (result == OrionVoiceAdmission.ACCEPTED) Log.i("orion_ambient_probe", "COMMITMENT_REVIEW_OFFERED")
+        return result
     }
 
     private fun publishCallbacks(ingress: OrionVoiceIngress?) {
-        val finished = mutableListOf<IOrionVoiceCallback>()
+        val finished = mutableSetOf<IOrionVoiceCallback>()
         val count = callbacks.beginBroadcast()
         try {
             repeat(count) { index ->
                 val callback = callbacks.getBroadcastItem(index)
                 val owner = callbacks.getBroadcastCookie(index) as Subscriber
-                if (owner.registeredAt.elapsedNow().inWholeMilliseconds > 15_000) {
-                    finished += callback
-                    return@repeat
-                }
                 val responses: List<VoiceCoreResponse> = ingress?.responses(owner.id).orEmpty()
                 for (response in responses.filter { it.sequence > owner.lastSequence }) {
                     try {
@@ -129,6 +180,7 @@ class OrionCoreGatewayService : Service() {
                     owner.lastSequence = response.sequence
                     if (response.terminalState != null) finished += callback
                 }
+                if (owner.expired()) finished += callback
             }
         } finally { callbacks.finishBroadcast() }
         finished.forEach(callbacks::unregister)
@@ -143,6 +195,9 @@ class OrionCoreGatewayService : Service() {
     }
 
     private fun compatible(major: Int) = major == OrionIpcProtocol.CURRENT.protocolMajor
+
+    private fun supportsTranscriptHistory(major: Int, minor: Int) =
+        compatible(major) && minor >= OrionVoiceCoreProtocol.TRANSCRIPT_HISTORY_MINOR
 
     private fun enforceAppCaller() {
         if (Binder.getCallingUid() != Process.myUid()) throw SecurityException("Invalid voice gateway caller.")

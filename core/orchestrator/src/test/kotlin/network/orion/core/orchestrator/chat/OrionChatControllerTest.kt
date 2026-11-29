@@ -35,21 +35,33 @@ class OrionChatControllerTest {
         var available = true
         var output = """{"type":"message","text":"Olá"}"""
         var terminal = OrionChatTerminal.SUCCEEDED
+        var block: OrionChatBlock? = null
+        var promptStyle = OrionChatPromptStyle.STRUCTURED
         var delta: ((String) -> Unit)? = null
         var waiting: CompletableDeferred<Unit>? = null
         var cancelled = false
         override suspend fun configuration(): OrionChatModel? {
             configs++
-            return if (available) OrionChatModel("fixture", "test", 8192, 128, 2, OrionTokenCounter { it.toByteArray().size }) else null
+            return if (available) OrionChatModel("fixture", "test", 8192, 128, 2,
+                OrionTokenCounter { it.toByteArray().size }, promptStyle) else null
         }
-        override suspend fun generate(model: OrionChatModel, prompt: String, correlationId: String, onDelta: (String) -> Unit): OrionChatTerminal {
+        override suspend fun generate(model: OrionChatModel, prompt: String, correlationId: String, onDelta: (String) -> Unit): OrionChatGeneration {
             calls++; delta = onDelta; onDelta(output)
             try { waiting?.await() } catch (e: CancellationException) { cancelled = true; throw e }
-            return terminal
+            return OrionChatGeneration(terminal, block)
         }
     }
     private fun controller(scope: CoroutineScope, tasks: Tasks, cortex: Cortex) = OrionChatController(scope, tasks,
         DeviceInformationGateway { null }, cortex)
+    @Test fun eachLiveTurnCarriesItsOwnCreationInstantFromTheInjectedClock() = runBlocking {
+        val start = java.time.Instant.parse("2026-08-12T13:09:00Z")
+        var tick = 0L
+        val chat = OrionChatController(this, Tasks(), DeviceInformationGateway { null }, Cortex(),
+            wallNow = { start.plusSeconds(tick++) })
+        chat.send("minhas tarefas")
+        while (chat.state.value.busy) kotlinx.coroutines.yield()
+        assertEquals(listOf(start, start.plusSeconds(1)), chat.state.value.turns.map { it.createdAt })
+    }
     @Test fun fastPathsNeverEvenConsultCortexAndCreationStillNeedsExactHumanConfirmation() = runBlocking {
         val tasks = Tasks(); val cortex = Cortex(); val chat = controller(this, tasks, cortex)
         chat.send("minhas tarefas"); chat.send("bateria"); chat.send("criar tarefa: pão")
@@ -73,6 +85,25 @@ class OrionChatControllerTest {
         val chat = controller(this, tasks, cortex); chat.send("Quais tarefas eu tenho?")
         assertEquals(1, cortex.configs); assertEquals(1, cortex.calls)
         assertEquals(1, tasks.lists); assertEquals(0, tasks.creates); assertEquals(0, tasks.confirmations)
+    }
+    @Test fun plainTextChatShowsTheReplyAndCannotDispatchModelGeneratedTools() = runBlocking {
+        val tasks = Tasks()
+        val cortex = Cortex().apply { promptStyle = OrionChatPromptStyle.PLAIN_TEXT }
+        val chat = controller(this, tasks, cortex)
+        cortex.output = "Maçã e banana."
+        chat.send("Dê dois exemplos de frutas.")
+        assertEquals("Maçã e banana.", chat.state.value.turns.last().text)
+        assertFalse(chat.state.value.canRetry)
+
+        cortex.output = """{"type":"tool","skill":"task.list","arguments":{}}"""
+        chat.send("Qual é a diferença entre cão e lobo?")
+        assertEquals(0, tasks.lists)
+        assertNull(chat.state.value.turns.last().proposal)
+
+        cortex.output = "Quanto é dois mais dois?"
+        chat.send("Quanto é dois mais dois?")
+        assertTrue(chat.state.value.turns.last().user)
+        assertTrue(chat.state.value.canRetry)
     }
     @Test fun cognitiveCreationIsOnlyAProposalUntilASeparatePrepareGesture() = runBlocking {
         val tasks = Tasks(); val cortex = Cortex().apply { output = """{"type":"tool","skill":"task.create","arguments":{"title":"Comprar pão"}}""" }
@@ -121,6 +152,53 @@ class OrionChatControllerTest {
         cortex.terminal = OrionChatTerminal.SUCCEEDED; chat.retryInference()
         assertEquals(2, cortex.calls); assertNotNull(chat.state.value.turns.last().proposal)
     }
+    @Test fun failedReplyKeepsTheQuestionAndCanBeRetried() = runBlocking {
+        val tasks = Tasks()
+        val cortex = Cortex().apply {
+            output = "Resposta incompleta"
+            terminal = OrionChatTerminal.FAILED
+            promptStyle = OrionChatPromptStyle.PLAIN_TEXT
+        }
+        val chat = controller(this, tasks, cortex)
+        val question = "Qual é o contrário de quente?"
+        chat.send(question)
+
+        assertEquals(question, chat.state.value.turns.single().text)
+        assertEquals("", chat.state.value.draft)
+        assertEquals("O Cortex não conseguiu gerar a resposta. Tente novamente.", chat.state.value.notice)
+        assertTrue(chat.state.value.canRetry)
+
+        cortex.terminal = OrionChatTerminal.SUCCEEDED
+        cortex.output = "Frio."
+        chat.retryInference()
+
+        assertEquals(listOf(question, "Frio."), chat.state.value.turns.map { it.text })
+        assertEquals(2, cortex.calls)
+        assertFalse(chat.state.value.canRetry)
+    }
+
+    @Test fun resourceBlockShowsItsReasonAndClearsAfterAnExplicitRetry() = runBlocking {
+        val cortex = Cortex().apply {
+            terminal = OrionChatTerminal.FAILED
+            block = OrionChatBlock.BATTERY
+            output = ""
+        }
+        val chat = controller(this, Tasks(), cortex)
+        chat.send("Pode me ajudar com uma dúvida?")
+        chat.refresh()
+        assertEquals(OrionChatBlock.BATTERY.message, chat.state.value.notice)
+        assertTrue(chat.state.value.canRetry)
+        assertEquals(1, cortex.calls)
+
+        cortex.terminal = OrionChatTerminal.SUCCEEDED
+        cortex.block = null
+        cortex.output = """{"type":"message","text":"Claro, qual é a dúvida?"}"""
+        chat.retryInference()
+        assertEquals("Claro, qual é a dúvida?", chat.state.value.turns.last().text)
+        assertNull(chat.state.value.notice)
+        assertEquals(2, chat.state.value.turns.size)
+    }
+
     @Test fun taskRowsRemainReadableThroughFastPathAfterCortexDeathWithoutAnotherInference() = runBlocking {
         val tasks = Tasks().apply { rows = listOf(TaskSummary(UUID.randomUUID(), "Comprar pão", TaskState.OPEN, 0, TaskContentState.READABLE)) }
         val cortex = Cortex().apply { terminal = OrionChatTerminal.PROCESS_DIED }
