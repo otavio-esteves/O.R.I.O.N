@@ -9,6 +9,18 @@ import shutil
 import subprocess
 import uuid
 
+from chat_ui_protocol import parse_instrumentation
+
+RUNNER = "network.orion.test/androidx.test.runner.AndroidJUnitRunner"
+RECOVERY_TEST = ("network.orion.app.FoundationRuntimeTest", "storageOpensAndHealthPublishesOnlyAfterBothStoresLoad")
+
+
+def check_previous_recovery(adb):
+    output = adb("shell", "am", "instrument", "-w", "-r", "-e", "class", "#".join(RECOVERY_TEST), RUNNER)
+    result = parse_instrumentation(output, 0, frozenset({RECOVERY_TEST}))
+    if not result.successful:
+        raise RuntimeError("Previous installation recovery check failed: " + ", ".join(result.errors))
+
 
 def instrumentation_command(mode, fixture):
     if mode not in ("prepare", "verify") or str(uuid.UUID(fixture)) != fixture:
@@ -16,14 +28,17 @@ def instrumentation_command(mode, fixture):
     return ["shell", "am", "instrument", "-w", "-e", "class",
             "network.orion.app.UpgradePersistenceTest", "-e", "orion_upgrade_mode", mode,
             "-e", "orion_upgrade_fixture", fixture,
-            "network.orion.test/androidx.test.runner.AndroidJUnitRunner"]
+            RUNNER]
 
 
-def verify_instrumentation(output):
+def verify_instrumentation(output, mode):
     if not re.search(r"^OK \(1 test\)\s*$", output, re.MULTILINE) or any(
         marker in output for marker in ("FAILURES!!!", "INSTRUMENTATION_FAILED", "INSTRUMENTATION_ABORTED", "Process crashed")
     ):
-        raise RuntimeError("Upgrade instrumentation did not pass exactly one test.")
+        frame = re.search(r"(?m)^[ \t]*at network\.orion\.app\.UpgradePersistenceTest[.$][\w.$]+"
+                          r"\(UpgradePersistenceTest\.kt:([1-9][0-9]{0,4})\)\s*$", output)
+        location = f" (UpgradePersistenceTest.kt:{frame[1]})" if frame else ""
+        raise RuntimeError(f"Upgrade {mode} instrumentation did not pass exactly one test{location}.")
 
 
 def installed_version(output):
@@ -40,6 +55,8 @@ def main():
     parser.add_argument("--adb", default=shutil.which("adb"))
     parser.add_argument("--previous-apk", type=Path, required=True)
     parser.add_argument("--previous-test-apk", type=Path, required=True)
+    parser.add_argument("--check-previous-recovery", action="store_true",
+                        help="Run the Room 12 baseline's storage and field-key readiness test before seeding.")
     parser.add_argument("--apk-dir", type=Path, help="Directory containing the current debug APK pair.")
     parser.add_argument("--evidence-dir", type=Path, required=True)
     args = parser.parse_args()
@@ -70,13 +87,13 @@ def main():
         result = subprocess.run([args.adb, "-s", args.serial, *command], capture_output=True,
                                 text=True, timeout=90, check=False)
         if result.returncode:
-            raise RuntimeError("ADB failed: " + " ".join(command[:3]) + "\n" + result.stdout + result.stderr)
+            raise RuntimeError(f"ADB {command[0]} exited with code {result.returncode}.")
         return result.stdout.strip()
 
     def instrument(mode):
         output = adb(*instrumentation_command(mode, fixture))
         (args.evidence_dir / (mode + "-instrumentation.txt")).write_text(output + "\n")
-        verify_instrumentation(output)
+        verify_instrumentation(output, mode)
         return output
 
     try:
@@ -91,6 +108,9 @@ def main():
         for path in (args.previous_apk, args.previous_test_apk):
             adb("install", "-r", "-t", str(path))
         report["previousVersionCode"] = installed_version(adb("shell", "dumpsys", "package", "network.orion"))
+        if args.check_previous_recovery:
+            check_previous_recovery(adb)
+            report["checks"]["previous_storage_and_keys_ready"] = "PASS"
         instrument("prepare")
         report["checks"]["seed_prior_installation"] = "PASS"
         for path in (candidate, candidate_test):
