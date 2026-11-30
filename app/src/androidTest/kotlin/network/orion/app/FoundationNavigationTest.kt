@@ -49,7 +49,7 @@ class FoundationNavigationTest {
         compose.onNodeWithText("Backup do app: desativado").assertExists()
         compose.activityRule.scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithText("Temas").assertExists()
-        compose.onNodeWithText("Voltar").performClick()
+        compose.onNodeWithText("Voltar").assertIsDisplayed().performClick()
         compose.onNodeWithTag("orion_globe").assertIsDisplayed()
     }
 

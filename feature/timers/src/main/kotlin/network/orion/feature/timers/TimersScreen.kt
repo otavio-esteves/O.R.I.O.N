@@ -126,10 +126,7 @@ fun TimersScreen(gateway: TimerGateway, recoveryVersion: Instant? = null, initia
         stateDescription = if (busy) "Carregando timers" else "Timers atualizados"
     }) {
         item {
-            Text("Timers", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(6.dp))
-            Text("Contagem local. Alertas em segundo plano ainda não estão disponíveis.",
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            OrionPageHeading("Timers", "Contagem local. Alertas em segundo plano ainda não estão disponíveis.")
         }
         item {
             OutlinedCard(Modifier.fillMaxWidth()) {
@@ -174,7 +171,7 @@ fun TimersScreen(gateway: TimerGateway, recoveryVersion: Instant? = null, initia
                     action.durationMillis?.let { Text(if (it % 1000 == 0L) "Duração: ${it / 1000} segundos" else "Duração: $it ms") }
                     Text(action.title ?: "Conteúdo indisponível ou pedido desatualizado. Descarte este pedido e tente novamente.")
                     Column {
-                        Button(enabled = !busy && action.title != null, onClick = { confirm(action) }) {
+                        Button(shape = MaterialTheme.shapes.small, enabled = !busy && action.title != null, onClick = { confirm(action) }) {
                             Text(when (action.operation) { TimerOperation.CREATE -> "Confirmar criação"; TimerOperation.CANCEL -> "Confirmar cancelamento" })
                         }
                         TextButton(enabled = !busy, onClick = { dismiss(action) }) { Text("Descartar pedido") }

@@ -1,5 +1,6 @@
 package network.orion.app.voice
 
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
@@ -32,13 +33,13 @@ class OrionTranscriptHistoryNavigationTest {
 
     @Test fun voiceOpensAnInitiallyEmptyAndDisabledHistory() {
         compose.openOrionDestination("Voz")
-        compose.onNodeWithText("Histórico de transcrições").performClick()
+        compose.onNodeWithText("Histórico de transcrições").performScrollTo().performClick()
         compose.waitUntil(30_000) {
             compose.onAllNodesWithText("Nenhuma transcrição guardada.").fetchSemanticsNodes().isNotEmpty()
         }
         compose.onNode(isToggleable() and hasText("Guardar transcrições")).assertIsOff()
-        compose.onNodeWithText("Voz").performClick()
-        compose.onNodeWithText("Histórico de transcrições").assertExists()
+        compose.onNodeWithText("Voltar").performClick()
+        compose.onNodeWithText("Histórico de transcrições").assertHasClickAction()
     }
 
     @Test fun approvedPlainSpeechReachesTheArchiveOverThePrivateGateway() {
@@ -48,7 +49,7 @@ class OrionTranscriptHistoryNavigationTest {
         compose.waitUntil(30_000) { runtime.health.value.core.readiness.isStartupBarrierOpen }
         val history = checkNotNull(runtime.transcriptHistory.value)
         compose.openOrionDestination("Voz")
-        compose.onNodeWithText("Histórico de transcrições").performClick()
+        compose.onNodeWithText("Histórico de transcrições").performScrollTo().performClick()
         val toggle = isToggleable() and hasText("Guardar transcrições")
         compose.waitUntil(10_000) {
             compose.onAllNodesWithText("Nenhuma transcrição guardada.").fetchSemanticsNodes().isNotEmpty()

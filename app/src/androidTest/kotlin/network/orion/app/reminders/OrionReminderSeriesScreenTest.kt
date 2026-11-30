@@ -52,7 +52,7 @@ class OrionReminderSeriesScreenTest {
             compose.onNodeWithText(date).performScrollTo().assertIsDisplayed()
         }
         assertEquals(0, delivery.confirmations)
-        click("Voltar")
+        click("Fechar prévia")
         compose.onNodeWithTag("orion_reminder_series_confirmation").assertDoesNotExist()
         assertEquals(0, delivery.confirmations)
         assertEquals(0, old.mutations)

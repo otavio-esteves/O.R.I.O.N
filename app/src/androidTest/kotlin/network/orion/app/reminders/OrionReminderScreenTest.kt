@@ -1,7 +1,9 @@
 package network.orion.app.reminders
 
+import android.view.WindowInsets
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.v2.createAndroidComposeRule
+import androidx.test.espresso.Espresso.closeSoftKeyboard
 import java.util.UUID
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
@@ -43,8 +45,15 @@ class OrionReminderScreenTest {
         compose.openOrionDestination("Lembretes")
         rowAction("Criar lembrete", "orion_archive")
         compose.onNodeWithText("Usar intervalo em minutos").performScrollTo().performClick()
-        compose.onNodeWithContentDescription("Assunto").performTextInput(title)
-        compose.onNodeWithTag("orion_command_submit").performScrollTo().performClick()
+        val subject = compose.onNodeWithContentDescription("Assunto")
+        subject.performTextInput(title)
+        subject.assert(hasText(title))
+        closeSoftKeyboard()
+        compose.waitUntil(15_000) {
+            val window = compose.activity.window
+            window.decorView.hasWindowFocus() && window.decorView.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) == false
+        }
+        compose.onNodeWithTag("orion_command_submit").performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
         val display = currentPreview(title, ReminderOperation.CREATE)
         waitFor(hasTestTag("orion_bound_summary"))
         compose.onNodeWithTag("orion_bound_summary").assertTextEquals(display)

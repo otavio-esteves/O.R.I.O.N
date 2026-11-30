@@ -16,6 +16,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import network.orion.core.commands.notifications.*
 import network.orion.core.orchestrator.notifications.*
+import network.orion.feature.home.OrionPageHeading
+import network.orion.feature.home.OrionPanel
+import network.orion.feature.home.OrionSectionLabel
 
 /** A permission gesture and exact post confirmation are separate user actions. */
 @Composable
@@ -64,50 +67,49 @@ fun NotificationsScreen(gateway:NotificationGateway,recoveryVersion:Instant?=nul
     LazyColumn(Modifier.fillMaxSize().testTag("orion_notifications").semantics {
         stateDescription=if(busy)"Carregando notificações" else "Notificações atualizadas"
     }, contentPadding = PaddingValues(vertical = 20.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { Text("Notificações",style=MaterialTheme.typography.headlineSmall) }
         item {
-            Text(when(availability) {
+            OrionPageHeading("Notificações", when (availability) {
                 NotificationAvailability.AVAILABLE->"Notificações disponíveis. Revise cada pedido antes de confirmar o envio."
                 NotificationAvailability.PERMISSION_DENIED->"Permita notificações no Android para publicar um pedido."
                 NotificationAvailability.APP_DISABLED->"As notificações deste app estão desativadas no Android."
                 NotificationAvailability.CHANNEL_DISABLED->"O canal de notificações solicitadas está desativado no Android."
                 NotificationAvailability.UNAVAILABLE->"Notificações indisponíveis. Consulte o diagnóstico."
             })
-            if(availability==NotificationAvailability.PERMISSION_DENIED)Button(enabled=!busy,onClick=onRequestPermission) { Text("Permitir notificações") }
-            if(availability in setOf(NotificationAvailability.APP_DISABLED,NotificationAvailability.CHANNEL_DISABLED))TextButton(enabled=!busy,onClick=onOpenSettings) { Text("Abrir ajustes de notificações") }
+        }
+        if (availability == NotificationAvailability.PERMISSION_DENIED) item {
+            Button(enabled = !busy, onClick = onRequestPermission) { Text("Permitir notificações") }
+        }
+        if (availability in setOf(NotificationAvailability.APP_DISABLED, NotificationAvailability.CHANNEL_DISABLED)) item {
+            TextButton(enabled = !busy, onClick = onOpenSettings) { Text("Abrir ajustes de notificações") }
         }
         item {
-            OutlinedCard(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OutlinedTextField(title,{ if(!busy) { title=it;draft=null } },label={Text("Título da notificação")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
-                    OutlinedTextField(body,{ if(!busy) { body=it;draft=null } },label={Text("Mensagem da notificação")},minLines=3,enabled=!busy,modifier=Modifier.fillMaxWidth())
-                    Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = MaterialTheme.shapes.small,
-                        enabled=!busy&&title.isNotBlank()&&body.isNotBlank(),onClick={
-                        val request=draft?:PostNotification(UUID.randomUUID(),title,body,UUID.randomUUID(),UUID.randomUUID()).also { draft=it }
-                        run {
-                            message=when(gateway.prepare(request)) {
-                                PostNotificationResult.QUEUED->{title="";body="";draft=null;"Pedido recebido. Revise título e mensagem antes de confirmar."}
-                                PostNotificationResult.REJECTED->"Revise título e mensagem. O conteúdo ultrapassou o limite ou contém caracteres inválidos."
-                                PostNotificationResult.UNAVAILABLE->"Pedido não recebido. Tente novamente quando o app estiver pronto."
-                            };reload()
-                        }
-                    }) { Text("Preparar notificação") }
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(title,{ if(!busy) { title=it;draft=null } },label={Text("Título da notificação")},singleLine=true,enabled=!busy,modifier=Modifier.fillMaxWidth())
+                OutlinedTextField(body,{ if(!busy) { body=it;draft=null } },label={Text("Mensagem da notificação")},minLines=3,enabled=!busy,modifier=Modifier.fillMaxWidth())
+                Button(modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp), shape = MaterialTheme.shapes.small,
+                    enabled=!busy&&title.isNotBlank()&&body.isNotBlank(),onClick={
+                    val request=draft?:PostNotification(UUID.randomUUID(),title,body,UUID.randomUUID(),UUID.randomUUID()).also { draft=it }
+                    run {
+                        message=when(gateway.prepare(request)) {
+                            PostNotificationResult.QUEUED->{title="";body="";draft=null;"Pedido recebido. Revise título e mensagem antes de confirmar."}
+                            PostNotificationResult.REJECTED->"Revise título e mensagem. O conteúdo ultrapassou o limite ou contém caracteres inválidos."
+                            PostNotificationResult.UNAVAILABLE->"Pedido não recebido. Tente novamente quando o app estiver pronto."
+                        };reload()
+                    }
+                }) { Text("Preparar notificação") }
             }
         }
         message?.let { feedback -> item { Text(feedback, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
         item { TextButton(enabled=!busy,onClick={run { gateway.processPending();reload() }}) { Text("Atualizar pedidos") } }
         items(pending,key={it.actionId}) { action->
-            OutlinedCard(Modifier.fillMaxWidth().testTag("orion_notification_confirmation")) {
-                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    Text("Publicar esta notificação?")
-                    Text(action.title?:"Conteúdo indisponível. Descarte o pedido e prepare outro.")
-                    action.body?.let { Text(it) }
-                    Button(enabled=!busy&&action.title!=null&&action.body!=null,onClick={run { message=outcome(gateway.confirm(action.actionId,action.version));reload() }}) {
-                        Text(if(action.alreadyConfirmed)"Enviar pedido confirmado" else "Confirmar e publicar")
-                    }
-                    TextButton(enabled=!busy,onClick={run { message=outcome(gateway.dismiss(action.actionId,action.version));reload() }}) { Text("Descartar pedido") }
+            OrionPanel(Modifier.testTag("orion_notification_confirmation")) {
+                OrionSectionLabel("Publicar esta notificação?")
+                Text(action.title ?: "Conteúdo indisponível. Descarte o pedido e prepare outro.", style = MaterialTheme.typography.titleMedium)
+                action.body?.let { Text(it) }
+                Button(enabled=!busy&&action.title!=null&&action.body!=null,onClick={run { message=outcome(gateway.confirm(action.actionId,action.version));reload() }}) {
+                    Text(if(action.alreadyConfirmed)"Enviar pedido confirmado" else "Confirmar e publicar")
                 }
+                TextButton(enabled=!busy,onClick={run { message=outcome(gateway.dismiss(action.actionId,action.version));reload() }}) { Text("Descartar pedido") }
             }
         }
         item { Spacer(Modifier.height(16.dp)) }

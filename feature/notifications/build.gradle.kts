@@ -15,6 +15,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":feature:home"))
     implementation(project(":core:orchestrator"))
     implementation(libs.coroutines.android)
     implementation(platform(libs.compose.bom))

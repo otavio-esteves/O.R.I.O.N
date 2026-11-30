@@ -296,6 +296,7 @@ fun ChatScreen(
                                     )
                                     if (answer?.proposal != null)
                                         OutlinedButton(
+                                            shape = MaterialTheme.shapes.small,
                                             enabled = !state.busy,
                                             onClick = { controller.prepare(answer.id) },
                                         ) {
@@ -478,73 +479,71 @@ fun ChatScreen(
                 }
             }
             items(state.pending, key = { "pending/" + it.actionId }) { action ->
-                OutlinedCard(
-                    Modifier.fillMaxWidth().testTag("orion_chat_confirmation"),
-                    shape = MaterialTheme.shapes.medium,
-                ) {
-                    Column(
-                        Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                OrionPanel(Modifier.padding(horizontal = side, vertical = 6.dp).testTag("orion_chat_confirmation")) {
+                    Text(
+                        when (action.operation) {
+                            TaskOperation.CREATE -> "Criar esta tarefa?"
+                            TaskOperation.COMPLETE -> "Concluir esta tarefa?"
+                            TaskOperation.CANCEL -> "Cancelar esta tarefa?"
+                        },
+                        style = typography.titleMedium,
+                    )
+                    Text(action.title ?: "Conteúdo indisponível. Atualize o pedido.")
+                    Button(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = MaterialTheme.shapes.small,
+                        onClick = { controller.confirm(action.actionId, action.version) },
+                        enabled = !state.busy && action.title != null,
                     ) {
                         Text(
                             when (action.operation) {
-                                TaskOperation.CREATE -> "Criar esta tarefa?"
-                                TaskOperation.COMPLETE -> "Concluir esta tarefa?"
-                                TaskOperation.CANCEL -> "Cancelar esta tarefa?"
-                            },
-                            style = typography.titleMedium,
+                                TaskOperation.CREATE -> "Confirmar criação"
+                                TaskOperation.COMPLETE -> "Confirmar conclusão"
+                                TaskOperation.CANCEL -> "Confirmar cancelamento"
+                            }
                         )
-                        Text(action.title ?: "Conteúdo indisponível. Atualize o pedido.")
-                        Button(
-                            onClick = { controller.confirm(action.actionId, action.version) },
-                            enabled = !state.busy && action.title != null,
-                        ) {
-                            Text(
-                                when (action.operation) {
-                                    TaskOperation.CREATE -> "Confirmar criação"
-                                    TaskOperation.COMPLETE -> "Confirmar conclusão"
-                                    TaskOperation.CANCEL -> "Confirmar cancelamento"
-                                }
-                            )
-                        }
-                        TextButton(
-                            onClick = { controller.dismiss(action.actionId, action.version) },
-                            enabled = !state.busy,
-                        ) {
-                            Text("Descartar pedido")
-                        }
+                    }
+                    TextButton(
+                        onClick = { controller.dismiss(action.actionId, action.version) },
+                        enabled = !state.busy,
+                    ) {
+                        Text("Descartar pedido")
                     }
                 }
             }
             item {
-                HorizontalDivider(color = colors.outlineVariant)
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text(
-                        "Cortex: " + state.cortex,
-                        Modifier.testTag("orion_chat_cortex")
-                            .align(Alignment.CenterVertically)
-                            .semantics { liveRegion = LiveRegionMode.Polite },
-                        style = typography.labelMedium,
-                        color = colors.onSurfaceVariant,
-                    )
-                    TextButton(onClick = controller::refresh, enabled = !state.busy) {
-                        Text("Atualizar pedidos")
+                Column(Modifier.fillMaxWidth().padding(horizontal = side)) {
+                    HorizontalDivider(color = colors.outlineVariant)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            "Cortex: " + state.cortex,
+                            Modifier.testTag("orion_chat_cortex")
+                                .align(Alignment.CenterVertically)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
+                            style = typography.labelMedium,
+                            color = colors.onSurfaceVariant,
+                        )
+                        TextButton(onClick = controller::refresh, enabled = !state.busy) {
+                            Text("Atualizar pedidos")
+                        }
                     }
+                    if (modelSetup != null) modelSetup()
                 }
-                if (modelSetup != null) modelSetup()
             }
             if (memory != null)
                 item {
-                    ConversationHistory(
-                        controller,
-                        memory,
-                        state.busy,
-                        state.turns.any { it.archiveId == null },
-                    )
+                    Box(Modifier.fillMaxWidth().padding(start = side, end = side, bottom = 16.dp)) {
+                        ConversationHistory(
+                            controller,
+                            memory,
+                            state.busy,
+                            state.turns.any { it.archiveId == null },
+                        )
+                    }
                 }
         }
     }

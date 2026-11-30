@@ -15,6 +15,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":feature:home"))
     implementation(project(":core:ipc"))
     implementation(project(":core:health"))
     implementation(platform(libs.compose.bom))
