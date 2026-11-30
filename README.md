@@ -320,11 +320,10 @@ python3 scripts/android/verify-installed-upgrade.py \
   --evidence-dir /tmp/orion-f2-installed-upgrade
 ```
 
-CI adds `--check-previous-recovery` for its pinned Room 12 baseline. The historical
-test APK first verifies that storage and field keys are healthy. The recorder then
-seeds the previous installation and performs the upgrade.
-
-The baseline test APK must include `UpgradePersistenceTest`. For the schema-3 baseline
+The baseline test APK must include `UpgradePersistenceTest`. CI builds the pinned Room 12
+application with its original sources and copies this test into its instrumentation APK.
+Each test process waits for Core recovery before opening the database or reading field keys.
+For the schema-3 baseline
 at `d7a2301`, copy that test source into a detached baseline checkout and build with
 the canonical image and the same project debug-keystore volume. Keep the baseline
 source identity, fixture hash and artifact hashes with the evidence. Real scheduler

@@ -16,6 +16,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import network.orion.core.actions.*
+import network.orion.core.health.OrionHealthStatus
 import network.orion.core.ingress.*
 import network.orion.core.model.*
 import network.orion.core.security.*
@@ -44,12 +45,22 @@ class UpgradePersistenceTest {
         fun id(kind: String) = UUID.nameUUIDFromBytes("$fixture/$kind".toByteArray(Charsets.UTF_8))
         val ids = listOf("task", "reminder", "memory", "claim", "pending", "unknown", "ingress").associateWith(::id)
         val marker = File(context.filesDir, "orion_upgrade_$fixture.properties")
+        // Each instrumentation starts a process with its own recovery, including after install -r.
+        val app = context.applicationContext as OrionApplication
+        val health = runBlocking {
+            withTimeout(30_000) {
+                checkNotNull(app.mainRuntime).health.first { it.lastRecovery != null && it.core.readiness.isStartupBarrierOpen }
+            }
+        }
+        val keyHealth = health.subsystems.entries.singleOrNull { it.key.name == "FIELD_KEYS" }?.value
+        val legacySeed = mode != "verify" && keyHealth == null
+        if (!legacySeed) assertEquals(OrionHealthStatus.HEALTHY, keyHealth)
         val database = OrionDatabaseFactory.open(context)
         var cleanup = mode == "local"
         try {
             val keys = AndroidKeystoreFieldKeyProvider.open(context)
-            if (mode != "verify" && keys.currentKey() is FieldKeyResult.Unavailable) {
-                // Baseline has no provisioning bootstrap. Never create keys over any encrypted row/artifact.
+            if (legacySeed && keys.currentKey() is FieldKeyResult.Unavailable) {
+                // Early schemas had no field-key subsystem. Only seed an empty legacy installation.
                 val tables = mutableListOf("orion_action_requests", "orion_tasks", "orion_reminders", "orion_memories",
                     "orion_memory_claims", "orion_ingress_envelopes")
                 // The same fixture source can build against schema3 and the additive timer schema4.
@@ -130,11 +141,6 @@ class UpgradePersistenceTest {
                 if (mode == "verify") {
                     assertTrue(installedVersion() > properties.getProperty("version").toLong())
                     assertNotEquals(properties.getProperty("pid"), Process.myPid().toString())
-                    val app = context.applicationContext as OrionApplication
-                    val health = runBlocking {
-                        withTimeout(30_000) { checkNotNull(app.mainRuntime).health.first { it.core.readiness.isStartupBarrierOpen } }
-                    }
-                    assertEquals("HEALTHY", health.subsystems.entries.single { it.key.name == "FIELD_KEYS" }.value.name)
                 }
                 assertEquals(properties.getProperty("keyVersion").toInt(), key.version)
                 assertEquals(14, database.openHelper.readableDatabase.version)

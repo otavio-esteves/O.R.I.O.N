@@ -3,7 +3,6 @@
 import importlib.util
 from pathlib import Path
 import unittest
-from unittest.mock import Mock
 
 SPEC = importlib.util.spec_from_file_location("orion_upgrade_recorder", Path(__file__).with_name("verify-installed-upgrade.py"))
 RECORDER = importlib.util.module_from_spec(SPEC)
@@ -35,21 +34,6 @@ class InstalledUpgradeRecorderTest(unittest.TestCase):
             RECORDER.verify_instrumentation(output, "prepare")
         self.assertEqual("Upgrade prepare instrumentation did not pass exactly one test (UpgradePersistenceTest.kt:64).",
                          str(error.exception))
-
-    def test_previous_recovery_requires_the_selected_test_to_finish(self):
-        cls, method = RECORDER.RECOVERY_TEST
-        frame = (f"INSTRUMENTATION_STATUS: class={cls}\nINSTRUMENTATION_STATUS: test={method}\n"
-                 "INSTRUMENTATION_STATUS: current=1\nINSTRUMENTATION_STATUS: numtests=1\n")
-        output = (frame + "INSTRUMENTATION_STATUS_CODE: 1\n" + frame +
-                  "INSTRUMENTATION_STATUS_CODE: 0\nOK (1 test)\nINSTRUMENTATION_CODE: -1")
-        adb = Mock(return_value=output)
-        RECORDER.check_previous_recovery(adb)
-        adb.assert_called_once_with("shell", "am", "instrument", "-w", "-r", "-e", "class",
-                                    f"{cls}#{method}", RECORDER.RUNNER)
-        for invalid in (output.replace(method, "anotherTest"), output.replace("STATUS_CODE: 0", "STATUS_CODE: -3"),
-                        "OK (1 test)"):
-            with self.assertRaisesRegex(RuntimeError, "Previous installation recovery check failed"):
-                RECORDER.check_previous_recovery(Mock(return_value=invalid))
 
     def test_package_version_must_be_present_and_unambiguous(self):
         self.assertEqual(2, RECORDER.installed_version("  versionCode=2 minSdk=31 targetSdk=37\n"))

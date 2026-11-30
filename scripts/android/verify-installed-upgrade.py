@@ -9,18 +9,6 @@ import shutil
 import subprocess
 import uuid
 
-from chat_ui_protocol import parse_instrumentation
-
-RUNNER = "network.orion.test/androidx.test.runner.AndroidJUnitRunner"
-RECOVERY_TEST = ("network.orion.app.FoundationRuntimeTest", "storageOpensAndHealthPublishesOnlyAfterBothStoresLoad")
-
-
-def check_previous_recovery(adb):
-    output = adb("shell", "am", "instrument", "-w", "-r", "-e", "class", "#".join(RECOVERY_TEST), RUNNER)
-    result = parse_instrumentation(output, 0, frozenset({RECOVERY_TEST}))
-    if not result.successful:
-        raise RuntimeError("Previous installation recovery check failed: " + ", ".join(result.errors))
-
 
 def instrumentation_command(mode, fixture):
     if mode not in ("prepare", "verify") or str(uuid.UUID(fixture)) != fixture:
@@ -28,7 +16,7 @@ def instrumentation_command(mode, fixture):
     return ["shell", "am", "instrument", "-w", "-e", "class",
             "network.orion.app.UpgradePersistenceTest", "-e", "orion_upgrade_mode", mode,
             "-e", "orion_upgrade_fixture", fixture,
-            RUNNER]
+            "network.orion.test/androidx.test.runner.AndroidJUnitRunner"]
 
 
 def verify_instrumentation(output, mode):
@@ -55,8 +43,6 @@ def main():
     parser.add_argument("--adb", default=shutil.which("adb"))
     parser.add_argument("--previous-apk", type=Path, required=True)
     parser.add_argument("--previous-test-apk", type=Path, required=True)
-    parser.add_argument("--check-previous-recovery", action="store_true",
-                        help="Run the Room 12 baseline's storage and field-key readiness test before seeding.")
     parser.add_argument("--apk-dir", type=Path, help="Directory containing the current debug APK pair.")
     parser.add_argument("--evidence-dir", type=Path, required=True)
     args = parser.parse_args()
@@ -108,9 +94,6 @@ def main():
         for path in (args.previous_apk, args.previous_test_apk):
             adb("install", "-r", "-t", str(path))
         report["previousVersionCode"] = installed_version(adb("shell", "dumpsys", "package", "network.orion"))
-        if args.check_previous_recovery:
-            check_previous_recovery(adb)
-            report["checks"]["previous_storage_and_keys_ready"] = "PASS"
         instrument("prepare")
         report["checks"]["seed_prior_installation"] = "PASS"
         for path in (candidate, candidate_test):
