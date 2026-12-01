@@ -60,6 +60,8 @@ jobs:
         run: |
           baseline="$RUNNER_TEMP/orion-upgrade-source"
           git worktree add --detach "$baseline" "$ORION_UPGRADE_BASE"
+          fixture=app/src/androidTest/kotlin/network/orion/app/UpgradePersistenceTest.kt
+          cp "$fixture" "$baseline/$fixture"
           (
             cd "$baseline"
             env UID="$(id -u)" GID="$(id -g)" docker compose run --rm \

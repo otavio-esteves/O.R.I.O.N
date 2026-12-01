@@ -19,11 +19,14 @@ def instrumentation_command(mode, fixture):
             "network.orion.test/androidx.test.runner.AndroidJUnitRunner"]
 
 
-def verify_instrumentation(output):
+def verify_instrumentation(output, mode):
     if not re.search(r"^OK \(1 test\)\s*$", output, re.MULTILINE) or any(
         marker in output for marker in ("FAILURES!!!", "INSTRUMENTATION_FAILED", "INSTRUMENTATION_ABORTED", "Process crashed")
     ):
-        raise RuntimeError("Upgrade instrumentation did not pass exactly one test.")
+        frame = re.search(r"(?m)^[ \t]*at network\.orion\.app\.UpgradePersistenceTest[.$][\w.$]+"
+                          r"\(UpgradePersistenceTest\.kt:([1-9][0-9]{0,4})\)\s*$", output)
+        location = f" (UpgradePersistenceTest.kt:{frame[1]})" if frame else ""
+        raise RuntimeError(f"Upgrade {mode} instrumentation did not pass exactly one test{location}.")
 
 
 def installed_version(output):
@@ -70,13 +73,13 @@ def main():
         result = subprocess.run([args.adb, "-s", args.serial, *command], capture_output=True,
                                 text=True, timeout=90, check=False)
         if result.returncode:
-            raise RuntimeError("ADB failed: " + " ".join(command[:3]) + "\n" + result.stdout + result.stderr)
+            raise RuntimeError(f"ADB {command[0]} exited with code {result.returncode}.")
         return result.stdout.strip()
 
     def instrument(mode):
         output = adb(*instrumentation_command(mode, fixture))
         (args.evidence_dir / (mode + "-instrumentation.txt")).write_text(output + "\n")
-        verify_instrumentation(output)
+        verify_instrumentation(output, mode)
         return output
 
     try:
