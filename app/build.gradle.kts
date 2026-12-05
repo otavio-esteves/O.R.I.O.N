@@ -85,6 +85,7 @@ val bundledVoiceModel = voiceModelFile?.let { model ->
 }
 
 val neuralVoiceAar = providers.gradleProperty("orionNeuralVoiceAar").orNull?.let { rootProject.file(it) }
+val phonemizerAar = providers.gradleProperty("orionNeuralVoicePhonemizerAar").orNull?.let { rootProject.file(it) }
 val ambientSpeakerAar = providers.gradleProperty("orionAmbientSpeakerAar").orNull?.let { rootProject.file(it) }
 val ambientParakeetAar = providers.gradleProperty("orionAmbientParakeetAar").orNull?.let { rootProject.file(it) }
 val ambientParakeetWeights = providers.gradleProperty("orionAmbientParakeetWeights").orNull?.let { file(it) }
@@ -101,12 +102,25 @@ val bundledAmbientParakeet = ambientParakeetWeights?.let { weights ->
     }
 }
 val neuralVoiceModel = providers.gradleProperty("orionNeuralVoiceModel").orNull?.let { file(it) }
-check((neuralVoiceAar == null) == (neuralVoiceModel == null) && (neuralVoiceAar == null || s21PreviewEnabled)) {
-    "Neural voice requires both pinned inputs and the S21 preview."
+val neuralVoiceProfile = providers.gradleProperty("orionNeuralVoiceProfile").orElse("kokoro").get()
+check(neuralVoiceProfile in setOf("kokoro", "supertonic-pt")) { "Unknown S21 voice profile." }
+val supertonicPreview = neuralVoiceProfile == "supertonic-pt"
+check(!supertonicPreview || s21PreviewEnabled && ambientParakeetAar != null && neuralVoiceModel != null &&
+    phonemizerAar == null && neuralVoiceAar == null) {
+    "The Supertonic preview uses the Parakeet runtime and the pinned Supertonic weights."
+}
+check(phonemizerAar == null || ambientParakeetAar != null && neuralVoiceAar == null) {
+    "The external phonemizer requires the Parakeet runtime."
+}
+check((neuralVoiceModel != null) == (neuralVoiceAar != null || phonemizerAar != null || supertonicPreview) &&
+    (neuralVoiceModel == null || s21PreviewEnabled)) {
+    "Neural voice requires the model and a matching runtime in the S21 preview."
 }
 val bundledNeuralVoice = neuralVoiceModel?.let { model ->
     tasks.register<PrepareOrionNeuralVoice>("prepareOrionNeuralVoice") {
         archive.set(model)
+        supertonic.set(supertonicPreview)
+        includePronunciationData.set(phonemizerAar == null)
         assets.set(layout.buildDirectory.dir("generated/orionNeuralVoice/assets"))
     }
 }
@@ -118,20 +132,32 @@ abstract class PrepareOrionNeuralVoice @Inject constructor(
     @get:InputFile @get:PathSensitive(PathSensitivity.NONE)
     abstract val archive: RegularFileProperty
 
+    @get:Input abstract val supertonic: Property<Boolean>
+    @get:Input abstract val includePronunciationData: Property<Boolean>
+
     @get:OutputDirectory
     abstract val assets: DirectoryProperty
 
     @TaskAction fun prepare() {
         val input = archive.get().asFile
-        check(OrionVoiceAssetDigest.sha256(input) == "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653") {
-            "Unexpected Kokoro archive SHA-256."
+        val family = if (supertonic.get()) "supertonic" else "kokoro"
+        val expected = if (supertonic.get()) "82fa96f91c4ef8abaae3a14a3f4153facf88bed821d1f7331cec2700f432c427"
+            else "72c347230107ef8a31098ec4d468a605244beef5f1ed00db97efa13518800653"
+        check(OrionVoiceAssetDigest.sha256(input) == expected) {
+            "Unexpected $family archive SHA-256."
         }
         files.sync {
             from(archives.tarTree(input)) {
-                include("*/model.int8.onnx", "*/voices.bin", "*/tokens.txt", "*/LICENSE", "*/espeak-ng-data/**")
+                if (supertonic.get()) {
+                    include("*/duration_predictor.int8.onnx", "*/text_encoder.int8.onnx", "*/vector_estimator.int8.onnx",
+                        "*/vocoder.int8.onnx", "*/tts.json", "*/unicode_indexer.bin", "*/voice.bin", "*/LICENSE")
+                } else {
+                    include("*/model.int8.onnx", "*/voices.bin", "*/tokens.txt", "*/LICENSE")
+                    if (includePronunciationData.get()) include("*/espeak-ng-data/**")
+                }
                 includeEmptyDirs = false
                 eachFile {
-                    relativePath = RelativePath(true, "orion_voice", "kokoro", *relativePath.segments.drop(1).toTypedArray())
+                    relativePath = RelativePath(true, "orion_voice", family, *relativePath.segments.drop(1).toTypedArray())
                 }
             }
             into(assets)
@@ -226,6 +252,8 @@ abstract class PrepareOrionAmbientParakeet @Inject constructor(
 }
 
 android {
+    // The speech session opens these four ONNX networks on demand for each free reply.
+    if (supertonicPreview) androidResources.noCompress += "onnx"
     namespace = "network.orion.app"
     ndkVersion = libs.versions.ndk.get()
     compileSdk = libs.versions.compile.sdk.get().toInt()
@@ -457,6 +485,7 @@ if (bundledVoiceModel != null) {
 if (bundledNeuralVoice != null) {
     androidComponents.onVariants(androidComponents.selector().withBuildType("s21CortexPreview")) {
         it.sources.assets?.addGeneratedSourceDirectory(bundledNeuralVoice, PrepareOrionNeuralVoice::assets)
+        if (supertonicPreview) it.sources.assets?.addStaticSourceDirectory("src/s21Supertonic/assets")
     }
 }
 if (bundledAmbientParakeet != null) {
@@ -489,6 +518,7 @@ dependencies {
     debugImplementation(libs.serialization.test.runtime)
     if (s21PreviewEnabled) add("s21CortexPreviewImplementation", libs.serialization.test.runtime)
     if (neuralVoiceAar != null) add("s21CortexPreviewImplementation", files(neuralVoiceAar))
+    if (phonemizerAar != null) add("s21CortexPreviewImplementation", files(phonemizerAar))
     (ambientSpeakerAar ?: ambientParakeetAar)?.let { ambientAar ->
         add("debugImplementation", files(ambientAar))
         if (s21PreviewEnabled) add("s21CortexPreviewImplementation", files(ambientAar))

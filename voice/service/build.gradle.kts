@@ -15,6 +15,8 @@ plugins {
 }
 
 val neuralVoiceAar = providers.gradleProperty("orionNeuralVoiceAar").orNull?.let { rootProject.file(it) }
+val phonemizerAar = providers.gradleProperty("orionNeuralVoicePhonemizerAar").orNull?.let { rootProject.file(it) }
+val supertonicPreview = providers.gradleProperty("orionNeuralVoiceProfile").orNull == "supertonic-pt"
 val previewBuildType = "s21CortexPreview"
 val s21PreviewEnabled = providers.gradleProperty("orionS21CortexPreview").map(String::toBoolean).orElse(false)
 val ambientQualification = providers.gradleProperty("orionAmbientQualification").map(String::toBoolean).orElse(false)
@@ -22,18 +24,27 @@ val ambientPreview = s21PreviewEnabled.get() && ambientQualification.get()
 val ambientSpeakerAar = providers.gradleProperty("orionAmbientSpeakerAar").orNull?.let { rootProject.file(it) }
 val ambientParakeetAar = providers.gradleProperty("orionAmbientParakeetAar").orNull?.let { rootProject.file(it) }
 check(ambientParakeetAar == null || (ambientQualification.get() && ambientSpeakerAar == null && neuralVoiceAar == null))
+check(phonemizerAar == null || (ambientPreview && ambientParakeetAar != null && neuralVoiceAar == null))
 val sherpaHash = if (ambientParakeetAar != null) "7744a3a8f08f017d59c2d8ed8d9b700345561f5abe9f4e06dc6eaef3a0b977b4"
     else "e65fc8f60714f95649914bdab79d6c98a6bcd71c8417f12e17c44485fee3a610"
 val neuralApiDir = layout.buildDirectory.dir("orionNeuralVoiceApi")
 val neuralApi = (neuralVoiceAar ?: ambientSpeakerAar ?: ambientParakeetAar)?.let { input ->
-    tasks.register<ExtractOrionSherpaApi>("extractOrionNeuralVoiceApi") {
+    tasks.register<ExtractOrionVoiceApi>("extractOrionNeuralVoiceApi") {
         archive.set(input)
         expectedSha256.set(sherpaHash)
         destination.set(neuralApiDir)
     }
 }
 
-abstract class ExtractOrionSherpaApi : DefaultTask() {
+val phonemizerApi = phonemizerAar?.let { input ->
+    tasks.register<ExtractOrionVoiceApi>("extractOrionPhonemizerApi") {
+        archive.set(input)
+        expectedSha256.set("e8cf1b31c85a199f3258144bc5c4c23b1ce942c3e5ed7fea7dd0d4227980e285")
+        destination.set(layout.buildDirectory.dir("orionPhonemizerApi"))
+    }
+}
+
+abstract class ExtractOrionVoiceApi : DefaultTask() {
     @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val archive: RegularFileProperty
     @get:Input abstract val expectedSha256: Property<String>
     @get:OutputDirectory abstract val destination: DirectoryProperty
@@ -42,11 +53,11 @@ abstract class ExtractOrionSherpaApi : DefaultTask() {
         val input = archive.get().asFile
         val hash = MessageDigest.getInstance("SHA-256")
             .digest(input.readBytes()).joinToString("") { "%02x".format(it) }
-        check(hash == expectedSha256.get()) { "Unexpected Sherpa-ONNX Android runtime SHA-256." }
+        check(hash == expectedSha256.get()) { "Unexpected Android voice runtime SHA-256." }
         val output = destination.file("classes.jar").get().asFile
         output.parentFile.mkdirs()
         ZipFile(input).use { zip ->
-            val classes = checkNotNull(zip.getEntry("classes.jar")) { "Missing Sherpa-ONNX classes.jar." }
+            val classes = checkNotNull(zip.getEntry("classes.jar")) { "Missing voice runtime classes.jar." }
             zip.getInputStream(classes).use { stream ->
                 output.outputStream().use { stream.copyTo(it) }
             }
@@ -84,8 +95,16 @@ android {
 androidComponents.onVariants { variant ->
     val preview = variant.buildType == previewBuildType
     val ambient = ambientQualification.get() && (variant.buildType == "debug" || preview && ambientPreview)
-    val ttsSource = if (preview && neuralVoiceAar != null) "src/neural/kotlin" else "src/platform/kotlin"
-    variant.sources.kotlin!!.addStaticSourceDirectory(ttsSource)
+    if (preview && (neuralVoiceAar != null || phonemizerAar != null || supertonicPreview)) {
+        variant.sources.kotlin!!.addStaticSourceDirectory("src/neural/kotlin")
+        val frontend = when {
+            supertonicPreview -> "neuralSupertonic"
+            phonemizerAar != null -> "neuralPhonemizer"
+            else -> "neuralBuiltIn"
+        }
+        variant.sources.kotlin!!.addStaticSourceDirectory("src/$frontend/kotlin")
+        if (phonemizerAar != null) variant.sources.assets!!.addStaticSourceDirectory("src/neuralPhonemizer/assets")
+    } else variant.sources.kotlin!!.addStaticSourceDirectory("src/platform/kotlin")
     if (ambient) {
         variant.sources.manifests.addStaticManifestFile("src/ambientQualification/AndroidManifest.xml")
         variant.sources.kotlin!!.addStaticSourceDirectory("src/ambientQualification/kotlin")
@@ -100,6 +119,9 @@ androidComponents.onVariants { variant ->
 }
 
 dependencies {
+    phonemizerApi?.let { task ->
+        add("${previewBuildType}CompileOnly", files(task.flatMap { it.destination.file("classes.jar") }))
+    }
     if (neuralVoiceAar != null) {
         add("${previewBuildType}CompileOnly", files(neuralApiDir.map { it.file("classes.jar") }).builtBy(checkNotNull(neuralApi)))
     }

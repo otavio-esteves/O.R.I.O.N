@@ -78,10 +78,13 @@ internal data class OrionAmbientCommitment(
         APPOINTMENT("Compromisso", "do compromisso"),
         CONSULTATION("Consulta", "da consulta"),
         GROCERIES("Ir ao mercado", "de ir ao mercado", advanceNotice = false),
+        BANK("Passar no banco", "de passar no banco", advanceNotice = false),
+        BANK_RENT("Passar no banco para pagar o aluguel", "de passar no banco para pagar o aluguel", advanceNotice = false),
         PHARMACY("Passar na farmácia", "de passar na farmácia", advanceNotice = false),
         SCHOOL_PICKUP("Buscar na escola", "da saída da escola", advanceNotice = false),
     }
 
+    val workdayErrand: Boolean get() = kind in workdayKinds && title == kind.label
     val noticeAt: Instant get() = if (kind.advanceNotice && !explicitRequest) startsAt.minus(Duration.ofHours(1)) else startsAt
     private val localTime: LocalTime get() = startsAt.atZone(zone).toLocalTime()
     private val displayTime: String get() = if (localTime.minute == 0) "${localTime.hour}h"
@@ -95,7 +98,7 @@ internal data class OrionAmbientCommitment(
     }
 
     fun interactiveReminderTitle(now: Instant): String =
-        if (interactiveReminderAt(now) < startsAt) "$title às $displayTime" else title
+        if (kind.advanceNotice && interactiveReminderAt(now) < startsAt) "$title às $displayTime" else title
 
     fun prepareReview(observationId: UUID, trace: UUID, capturedAt: Instant): CreateReminder {
         val id = UUID.nameUUIDFromBytes("orion_transcript_reminder/$observationId".toByteArray())
@@ -105,6 +108,7 @@ internal data class OrionAmbientCommitment(
     override fun toString() = "OrionAmbientCommitment(<redacted>)"
 
     companion object {
+        val workdayKinds = setOf(Kind.GROCERIES, Kind.BANK, Kind.BANK_RENT)
         fun parse(text: String, capturedAt: Instant, zone: ZoneId): OrionAmbientCommitment? =
             (OrionCommitmentGrammar.interpret(text, capturedAt, zone, OrionCommitmentGrammar.Source.ATTRIBUTED)
                 as? OrionCommitmentInterpretation.Ready)?.commitment?.takeIf { it.noticeAt > capturedAt }
@@ -120,7 +124,7 @@ internal data class OrionAmbientCommitment(
         internal fun at(kind: Kind, title: String, date: LocalDate?, time: LocalTime, zone: ZoneId, now: Instant,
             explicitRequest: Boolean, interactiveLeadMinutes: Int? = null): OrionAmbientCommitment? {
             if (time.second != 0 || time.nano != 0) return null
-            // Only a personal meeting in an active spoken turn may omit its civil date.
+            // Only a personal meeting in an active turn may omit its civil date (ADR-0019).
             val eventDate = date ?: now.atZone(zone).let { current ->
                 if (time > current.toLocalTime()) current.toLocalDate() else current.toLocalDate().plusDays(1)
             }

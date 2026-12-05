@@ -1,0 +1,15 @@
+O.R.I.O.N. — Supertonic 3, Portuguese development preview
+
+The model is Supertonic 3 by Supertone Inc., using its supplied speaker
+at index 5 and Portuguese language setting. The Sherpa-ONNX export
+quantizes the networks to INT8. The associated model terms and use
+restrictions are in MODEL-LICENSE.txt (including Attachment A).
+The original program license is included as LICENSE in this directory.
+
+processing.wav (“Só um instante.”) and presence.wav (“Estou aqui.”)
+were synthesized offline for this preview. Both use Sherpa-ONNX 2.0.3,
+language pt, speaker 5, eight inference steps and speed 1.0. The mono
+PCM is 44,100 Hz. Only surrounding silence was trimmed.
+
+https://huggingface.co/Supertone/supertonic-3
+https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2

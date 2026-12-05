@@ -22,3 +22,17 @@ object OrionSpokenReminderDescriptor {
     val value = OrionDeliverReminderDescriptor.value.copy(name = NAME,
         sideEffectClass = SideEffectClass.EXTERNAL_IRREVERSIBLE, recoveryStrategy = RecoveryStrategy.NO_RETRY)
 }
+
+/** A single personal grocery notice derived in an active, foreground workday dialogue. */
+object OrionWorkdayReminderDescriptor {
+    const val NAME = "reminder.workday.speak"
+    const val POLICY_VERSION = "reminder.workday.speak.v1"
+    val value = OrionSpokenReminderDescriptor.value.copy(name = NAME, confirmationPolicy = ConfirmationPolicy.POLICY_DEPENDENT)
+}
+
+/** A self-declared personal meeting in a live foreground conversation. */
+object OrionMeetingReminderDescriptor {
+    const val NAME = "reminder.meeting.speak"
+    const val POLICY_VERSION = "reminder.meeting.speak.v1"
+    val value = OrionSpokenReminderDescriptor.value.copy(name = NAME, confirmationPolicy = ConfirmationPolicy.POLICY_DEPENDENT)
+}

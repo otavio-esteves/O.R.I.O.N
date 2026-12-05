@@ -40,9 +40,5 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
-        <activity-alias
-            android:name=".OrionAssistantTalk"
-            android:targetActivity=".MainActivity"
-            android:exported="false" />
     </application>
 </manifest>

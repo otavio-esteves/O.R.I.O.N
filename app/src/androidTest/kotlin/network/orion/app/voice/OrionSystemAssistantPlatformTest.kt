@@ -43,6 +43,9 @@ class OrionSystemAssistantPlatformTest {
         val sessionInfo = manager.getServiceInfo(ComponentName(app, session), 0)
         val recognizerInfo = manager.getServiceInfo(ComponentName(app, recognizer), 0)
         val gatewayInfo = manager.getServiceInfo(ComponentName(app, OrionCoreGatewayService::class.java), 0)
+        val packageInfo = manager.getPackageInfo(app.packageName, PackageManager.GET_SERVICES or PackageManager.GET_ACTIVITIES)
+        assertFalse(packageInfo.services.orEmpty().any { it.name == "network.orion.voice.service.OrionPowerPromptService" })
+        assertFalse(packageInfo.activities.orEmpty().any { it.name == "network.orion.app.OrionAssistantTalk" })
 
         assertTrue(controlInfo.exported)
         assertEquals(Manifest.permission.BIND_VOICE_INTERACTION, controlInfo.permission)

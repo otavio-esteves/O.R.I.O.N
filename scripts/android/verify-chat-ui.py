@@ -9,7 +9,7 @@ import sys
 
 from android_apk_pair import APK_NAMES, QUALIFICATION_APK_NAMES, SECURITY_APK_NAMES, RunnerFailure, verify_artifacts
 from chat_ui_protocol import (
-    F8_SELECTED, F9_SELECTED, F10_SELECTED, F11_SELECTED, F12_SELECTED, Result, SECURITY_SELECTED, SELECTED, SPOKEN_SELECTED,
+    F8_SELECTED, F9_SELECTED, F10_SELECTED, F11_SELECTED, F12_SELECTED, QUALIFICATION_ONLY, Result, SECURITY_SELECTED, SELECTED, SPOKEN_SELECTED,
     junit_report, parse_instrumentation, test_identities,
 )
 
@@ -113,8 +113,14 @@ def run(adb_path, serial, avd_name, apk_dir, report_dir, suite="chat", qualifica
         if suite == "spoken":
             adb('shell', 'appops', 'set', app_package, 'SCHEDULE_EXACT_ALARM', 'allow')
             extra = ['-e', 'orion_speech_playback', 'offline']
+        filters = []
+        for cls, methods in selected.items():
+            if cls in QUALIFICATION_ONLY:
+                filters.extend(f'{cls}#{method}' for method in sorted(methods))
+            else:
+                filters.append(cls)
         response = subprocess.run([str(adb_path), '-s', serial, 'shell', 'am', 'instrument', '-w', '-r', *extra,
-            '-e', 'class', ','.join(selected), f'{test_package}/androidx.test.runner.AndroidJUnitRunner'],
+            '-e', 'class', ','.join(filters), f'{test_package}/androidx.test.runner.AndroidJUnitRunner'],
             capture_output=True, text=True, timeout=300)
         result = parse_instrumentation(response.stdout + '\n' + response.stderr, response.returncode, expected)
         if suite == 'spoken' and result.failed == expected:

@@ -58,6 +58,7 @@ import network.orion.core.policy.reminders.OrionPolicyEvidence as ReminderEviden
 import network.orion.core.skills.metadata.reminders.OrionCreateReminderDescriptor
 import network.orion.core.ingress.IngressCoordinator
 import network.orion.core.model.CapabilityRegistry
+import network.orion.core.model.OrionMemoryOrigin
 import network.orion.core.commands.reminders.CreateReminder
 import network.orion.core.ipc.VoiceUtteranceRequest
 import network.orion.core.skills.metadata.tasks.OrionCreateTaskDescriptor
@@ -83,9 +84,6 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
     private val app = context.applicationContext
     private val clock = AndroidOrionClock(app.contentResolver)
     private val resourceObserver = OrionAndroidResourceProfileObserver(app)
-    internal val interactivePower = network.orion.app.resources.OrionForegroundPower {
-        resourceObserver.observe().let { network.orion.core.resources.OrionInteractivePower(it.batteryPercent, it.thermalStatus, it.powerSave) }
-    }
     @Volatile internal var voiceIngress: network.orion.app.voice.OrionVoiceIngress? = null
         private set
     private val mutableTranscriptHistory = MutableStateFlow<OrionTranscriptHistory?>(null)
@@ -416,27 +414,22 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
         if (!OrionS21CortexPreview.enabled) return null
         val owner = cortexRuntime() ?: return null
         val adapter = network.orion.app.chat.OrionChatCortexAdapter(clock) {
-            network.orion.app.chat.OrionOwnedChatRuntime(owner, ::recordPreviewInference, interactivePower, session)
+            network.orion.app.chat.OrionOwnedChatRuntime(owner, ::recordPreviewInference)
         }
         val model = adapter.configuration() ?: return null
         if (model.promptStyle != network.orion.core.orchestrator.chat.OrionChatPromptStyle.PLAIN_TEXT) return null
-        val prompt = network.orion.core.orchestrator.chat.OrionChatContext.build(question, emptyList(), model)?.prompt ?: return null
+        val history = voiceTranscriptPreview.conversationBefore(session)
+        val prompt = network.orion.core.orchestrator.chat.OrionChatContext.build(question, history, model)?.prompt ?: return null
         val output = StringBuilder()
         val generation = adapter.generate(model, prompt, correlationId.toString()) { delta ->
             require(output.length + delta.length <= 4_096)
             output.append(delta)
         }
-        if (generation.terminal == network.orion.core.orchestrator.chat.OrionChatTerminal.CANCELLED ||
-            generation.block in setOf(network.orion.core.orchestrator.chat.OrionChatBlock.BATTERY,
-                network.orion.core.orchestrator.chat.OrionChatBlock.THERMAL, network.orion.core.orchestrator.chat.OrionChatBlock.POWER_SAVER)) {
-            interactivePower.conditionsOutsideMainWindow()?.let { power ->
-                return network.orion.voice.ipc.OrionPowerNotice.message(power.battery ?: -1, power.thermal ?: -1,
-                    when (power.powerSave) { true -> 1; false -> 0; null -> -1 }, offerInApp = true)
-            }
-        }
-        return generation.failureMessage
-            ?: network.orion.core.orchestrator.chat.OrionStructuredResponse.plainTextMessage(output.toString(), question)?.text
-            ?: network.orion.core.orchestrator.chat.OrionStructuredResponse.PLAIN_TEXT_FAILURE_MESSAGE
+        generation.failureMessage?.let { return it }
+        val answer = network.orion.core.orchestrator.chat.OrionStructuredResponse.plainTextMessage(output.toString(), question)?.text
+            ?: return network.orion.core.orchestrator.chat.OrionStructuredResponse.PLAIN_TEXT_FAILURE_MESSAGE
+        voiceTranscriptPreview.stageExchange(session, question, answer, OrionMemoryOrigin.LLM_INFERRED)
+        return answer
     }
 
     private fun voiceAvailability(): OrionHealthStatus {
@@ -446,6 +439,9 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
         return if (permission && network.orion.voice.service.OrionVoiceModel.availableForVoice(app))
             OrionHealthStatus.HEALTHY else OrionHealthStatus.UNAVAILABLE
     }
+
+    internal fun scheduleForegroundReminder(commitment: network.orion.app.voice.OrionAmbientCommitment): String =
+        reminderDelivery?.automaticReminder?.submit(commitment) ?: network.orion.app.reminderdelivery.OrionForegroundReminder.UNAVAILABLE
 
     internal fun noteForegroundInteraction() {
         lastForegroundInteraction = clock.wallNow()
@@ -611,7 +607,7 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
                         ?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } },
                     db.tasks()::openVoiceTaskCount, kernel::prepareVoiceTask,
                     conversationScope = scope.takeIf { OrionS21CortexPreview.enabled }, answerQuestion = ::answerVoiceQuestion,
-                    transcriptPreview = voiceTranscriptPreview)
+                    transcriptPreview = voiceTranscriptPreview, foregroundReminder = ::scheduleForegroundReminder)
                 reminderKernel = OrionReminderKernel(db, OrionFieldEncryption(keys), clock, taskStartupBarrier,
                     reminderAdmissions, { health.value.core.readiness }, { taskStorageReady })
                 timerKernel = OrionTimerKernel(db, OrionFieldEncryption(keys), clock, taskStartupBarrier,

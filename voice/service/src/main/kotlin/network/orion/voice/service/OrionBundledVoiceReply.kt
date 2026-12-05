@@ -10,7 +10,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
 private const val VOICE_ASSETS = "orion_voice/pt_br"
-internal const val ORION_PROCESSING_REPLY = "Só um instante."
 private val batteryReply = Regex("Bateria em ([0-9]{1,3}) por cento\\.")
 private val taskCountReply = Regex("Você tem ([0-9]{1,3}) tarefas abertas\\.")
 private val fixedReplies = mapOf(
@@ -23,6 +22,15 @@ private val fixedReplies = mapOf(
     "Use voz para criar ou listar tarefas e consultar a bateria." to "voice_help",
     "A resposta anterior ficou indisponível. Você pode repetir a consulta." to "previous_reply_unavailable",
 )
+
+internal const val SUPERTONIC_ASSETS = "orion_voice/supertonic"
+
+/** A different packaged speaker can only use clips recorded with that same model. */
+internal fun orionSupertonicVoiceAsset(text: String): String? = when (text) {
+    ORION_PROCESSING_REPLY -> "$SUPERTONIC_ASSETS/processing.wav"
+    ORION_AMBIENT_PRESENCE_REPLY -> "$SUPERTONIC_ASSETS/presence.wav"
+    else -> null
+}
 
 internal fun orionBundledVoiceAsset(text: String): String? {
     val clip = fixedReplies[text]

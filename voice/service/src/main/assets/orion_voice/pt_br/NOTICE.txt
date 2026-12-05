@@ -10,8 +10,8 @@ multilingual v1.0 export with the pt-br language setting. The original
 renders were edited and encoded as mono MP3 for O.R.I.O.N. The model and
 toolchain are used to produce these audio files.
 
-The presence reply, processing acknowledgement and power warnings use the
-INT8 model from the same export.
+The presence reply and processing acknowledgement use the INT8 model from
+the same export.
 
 https://github.com/k2-fsa/sherpa-onnx/releases/tag/v1.12.33
 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-multi-lang-v1_0.tar.bz2

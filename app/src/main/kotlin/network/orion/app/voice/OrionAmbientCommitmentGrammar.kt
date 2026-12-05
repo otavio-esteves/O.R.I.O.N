@@ -29,8 +29,9 @@ internal object OrionCommitmentGrammar {
     private val impersonal = pattern("^tem (?:um(?:a)? )?($noun)(?= |$)")
     private val shorthand = pattern("^($noun)(?= |$)")
     private val request = pattern("^(?:me lembr[ae]|lembre-me) (?:de participar |de ir )?d[ao] ($noun)(?= |$)")
-    private val errandAction = "(?:(?:ir|passar) (?:ao|no) (?:super)?mercado|passar na farm[áa]cia|buscar (?:minha filha|meu filho) na escola)"
-    private val errand = pattern("^(?:eu )?(?:(?:preciso|tenho (?:que|de)|vou) ($errandAction)|vou ((?:ao|no) (?:super)?mercado))(?= |$)")
+    private val errandAction = "(?:(?:ir|passar) (?:ao|no) (?:super)?mercado|(?:ir|passar) (?:ao|no) banco|passar na farm[áa]cia|buscar (?:minha filha|meu filho) na escola)"
+    private val errand = pattern("^(?:eu )?(?:(?:devo|preciso|tenho (?:que|de)|vou) ($errandAction)|vou ((?:ao|no) (?:super)?mercado))(?= |$)")
+    private val bankPurpose = pattern("(?:,? (?:para )?pagar o aluguel)$")
     private val copula = pattern("[ée] ")
     private val rescheduled = pattern("ficou para ")
     private val meetingVerb = pattern("^(?:eu )?(?:me re[úu]no|participo (?:da|de uma) reuni[ãa]o)(?= |$)")
@@ -45,7 +46,7 @@ internal object OrionCommitmentGrammar {
     private val departureWords = "(?:eu )?(?:saio(?: do trabalho)?|termino o expediente)"
     private val departure = pattern("^$departureWords ")
     private val ambiguousDeparture = pattern("^(?:saiam|sair|saiu) ")
-    private val work = pattern("(?:(?:depois do|ap[óo]s o) (?:trabalho|expediente)|quando (?:eu )?sair do trabalho)(?= |,|$)")
+    private val work = pattern("(?:(?:depois do|na volta do|ap[óo]s o) (?:trabalho|expediente)|quando (?:eu )?sair do trabalho)(?= |,|$)")
     private val lead = pattern(",? +(?:me (?:avise|avisa|lembre|lembra) +)?(10|11|12|13|14|15|dez|onze|doze|treze|catorze|quatorze|quinze) minutos antes$")
     fun splitLead(text: String): Pair<String, Int?> {
         val match = lead.find(text.trim().trimEnd('.', '!')) ?: return text to null
@@ -73,9 +74,8 @@ internal object OrionCommitmentGrammar {
         var malformedClock = false
 
         fun readClock(at: MatchResult, source: Source, allowBare: Boolean = false): Boolean {
-            val colloquial = spoken && source == Source.INTERACTIVE && isColloquialClock(at, spoken)
-            val bareClock = allowBare && (colloquial || spoken && isDigitalClock(at))
-            val parsed = parseClock(at, strict = source == Source.ATTRIBUTED, standalone = bareClock) ?: return false
+            val colloquial = source == Source.INTERACTIVE && isColloquialClock(at, spoken)
+            val parsed = parseClock(at, strict = source == Source.ATTRIBUTED, standalone = colloquial && allowBare) ?: return false
             time = parsed
             colloquialClock = colloquial
             needsPeriod = colloquial && at.groups[9] == null && parsed.hour in 1..11
@@ -91,22 +91,31 @@ internal object OrionCommitmentGrammar {
         workEndsAt: LocalTime? = null,
         spoken: Boolean = false,
     ): OrionCommitmentInterpretation {
-        val (utterance, minutes) = if (spoken && source == Source.INTERACTIVE) splitLead(text) else text to null
+        val (utterance, minutes) = if (source == Source.INTERACTIVE) splitLead(text) else text to null
         val clean = clean(utterance) ?: return Unrecognized
         // ASR can punctuate a pause before the time within one final observation.
-        val phraseText = if (spoken) clean.replace(pauseBeforeTime, " ") else clean
-        val parts = phraseText.replaceFirst(if (spoken && source == Source.INTERACTIVE) interactiveOpening else interjection, "").split(correction, limit = 3)
+        val phraseText = if (source != Source.ATTRIBUTED) clean.replace(pauseBeforeTime, " ") else clean
+        val parts = phraseText.replaceFirst(if (source == Source.INTERACTIVE) interactiveOpening else interjection, "").split(correction, limit = 3)
         if (parts.size > 2) return Unrecognized
         val schedule = Schedule(null, spoken)
         var phrase = readPrefix(parts.first(), source, schedule)
-        if (spoken) phrase = phrase.replaceFirst(personalMeetingPause, "$1 ")
-        val subject = subject(phrase, source) ?: return Unrecognized
+        if (source == Source.INTERACTIVE) work.matchAt(phrase, 0)?.let { prefix ->
+            schedule.afterWork = true
+            phrase = phrase.substring(prefix.value.length).trimStart(',', ' ')
+        }
+        // A recognizer can put a pause between "reunião" and "duas e meia".
+        if (source == Source.INTERACTIVE) phrase = phrase.replaceFirst(personalMeetingPause, "$1 ")
+        var subject = subject(phrase, source) ?: return Unrecognized
+        if (subject.kind == Kind.BANK && source == Source.INTERACTIVE) bankPurpose.find(phrase)?.let {
+            phrase = phrase.substring(0, it.range.first)
+            subject = Subject(Kind.BANK_RENT, Kind.BANK_RENT.label, subject.length)
+        }
         schedule.participant = subject.participant
-        val topic = if (source == Source.INTERACTIVE && subject.kind == Kind.MEETING)
+        val topic = if (source != Source.ATTRIBUTED && subject.kind == Kind.MEETING)
             meetingTopic.matchAt(phrase, subject.length)?.value.orEmpty() else ""
         val possessive = phrase.startsWith("minha ", true) || phrase.startsWith("meu ", true)
         val strict = source == Source.ATTRIBUTED
-        val declaredMeeting = spoken && source == Source.INTERACTIVE && subject.kind == Kind.MEETING && declaration.containsMatchIn(phrase)
+        val declaredMeeting = source == Source.INTERACTIVE && subject.kind == Kind.MEETING && declaration.containsMatchIn(phrase)
         if (!readSchedule(phrase.substring(subject.length + topic.length), subject.kind, schedule, possessive, source, declaredMeeting)) return Unrecognized
         // The ambient grant binds only kind, event time and zone. Named commitments need exact user review.
         if (strict && (schedule.day == null || schedule.participant != null)) return Unrecognized
@@ -118,14 +127,14 @@ internal object OrionCommitmentGrammar {
         }
         val personalMeeting = declaredMeeting && topic.isEmpty() && schedule.participant == null
         if (schedule.malformedClock && !personalMeeting) return Unrecognized
-        val reviewClock = personalMeeting && (schedule.time?.minute == 30 || schedule.malformedClock || minutes != null)
-        val leadMinutes = if (reviewClock) minutes ?: 10 else null
+        val automaticErrand = source == Source.INTERACTIVE && schedule.afterWork && subject.kind in OrionAmbientCommitment.workdayKinds
+        val leadMinutes = if (personalMeeting || automaticErrand) minutes ?: 10 else null
         if (minutes != null && leadMinutes == null || schedule.afterWork && subject.kind.advanceNotice) return Unrecognized
-        val date = if (reviewClock && schedule.day == null) null
+        val date = if (personalMeeting && schedule.day == null) null
             else resolveDate(schedule.day, capturedAt.atZone(zone).toLocalDate())
         val title = subject.title + topic + schedule.participant?.let { " com $it" }.orEmpty()
         val time = schedule.time ?: workEndsAt?.takeIf { schedule.afterWork }
-        if (time != null && reviewClock && schedule.colloquialClock) {
+        if (time != null && personalMeeting && schedule.colloquialClock) {
             return colloquialMeeting(time, schedule.needsPeriod, date, capturedAt, zone, checkNotNull(leadMinutes))
         }
         if (time != null) {
@@ -179,7 +188,7 @@ internal object OrionCommitmentGrammar {
             schedule.day = it.value
             rest = rest.substring(it.value.length).removePrefix(",").trimStart()
         }
-        if (source != Source.INTERACTIVE) return rest
+        if (source == Source.ATTRIBUTED) return rest
         val clock = clockToken.matchAt(rest, 0) ?: return rest
         if (!schedule.readClock(clock, source)) return rest
         rest = rest.substring(clock.value.length).removePrefix(",").trimStart()
@@ -194,17 +203,16 @@ internal object OrionCommitmentGrammar {
     }
 
     private fun subject(phrase: String, source: Source): Subject? {
-        if (source == Source.INTERACTIVE) {
+        if (source != Source.ATTRIBUTED) {
             meetingVerb.find(phrase)?.let { return Subject(Kind.MEETING, Kind.MEETING.label, it.value.length) }
             agreement.find(phrase)?.let {
                 if (fold(it.groupValues[2]) in reserved) return null
                 return Subject(Kind.MEETING, Kind.MEETING.label, it.value.length, participant = it.groupValues[1])
             }
-        }
-        if (source != Source.ATTRIBUTED) {
             errand.find(phrase)?.let { match ->
                 val action = fold(match.groupValues[1])
                 val kind = when {
+                    action.endsWith("banco") -> Kind.BANK
                     action.startsWith("buscar ") -> Kind.SCHOOL_PICKUP
                     action.endsWith("farmacia") -> Kind.PHARMACY
                     else -> Kind.GROCERIES
@@ -235,7 +243,7 @@ internal object OrionCommitmentGrammar {
             val date = day.matchAt(rest, 0)
             val who = person.matchAt(rest, 0)
             val workEnd = work.matchAt(rest, 0)
-            val isVerb = copula.matchAt(rest, 0) ?: rescheduled.takeIf { source == Source.INTERACTIVE }?.matchAt(rest, 0)
+            val isVerb = copula.matchAt(rest, 0) ?: rescheduled.takeUnless { source == Source.ATTRIBUTED }?.matchAt(rest, 0)
             val length = when {
                 date != null && schedule.day == null -> {
                     schedule.day = date.value
@@ -329,14 +337,18 @@ internal object OrionCommitmentGrammar {
     private val hours = listOf("zero", "uma", "duas", "três", "quatro", "cinco", "seis", "sete", "oito", "nove",
         "dez", "onze", "doze", "treze", "catorze", "quinze", "dezesseis", "dezessete", "dezoito", "dezenove",
         "vinte", "vinte e uma", "vinte e duas", "vinte e três")
-    private val hourNumbers = hours.mapIndexed { index, hour -> fold(hour) to index }.toMap() + ("quatorze" to 14)
-    private val words = hours.asReversed().joinToString("|").replace("três", "tr[eê]s") + "|quatorze"
+    private val hourNumbers = hours.mapIndexed { index, hour -> fold(hour) to index }.toMap()
+    private val words = hours.asReversed().joinToString("|").replace("três", "tr[eê]s")
+    private val alternateFourteen = pattern("""\bquatorze\b""")
     private val personalMeetingPause = pattern("""^((?:eu )?tenho (?:uma )?reuni[ãa]o|minha reuni[ãa]o)[,.] +(?=(?:$words|\d{1,2})\b)""")
     private val CLOCK_DISPLAY = DateTimeFormatter.ofPattern("HH:mm")
     private val clockToken = pattern(
         "(?:([àa]s?|ao) )?(?:(meio[- ]dia)|([0-9]{1,2})(?:h([0-9]{2})?|:([0-9]{2}))?|($words))" +
             "( horas?)?(?: e (meia|(?:quinze|trinta|[0-9]{1,2})(?: minutos?)?))?(?: da (manh[ãa]|tarde|noite))?(?= |,|$)",
     )
+
+    /** Locates a possible clock before validating a complete reminder clause. */
+    fun startsClockPhrase(text: String) = clockToken.matchAt(text, 0) != null
 
     private fun isColloquialClock(at: MatchResult, spoken: Boolean): Boolean {
         val (prep, _, digit, _, _, word, unit, minutes, period) = at.destructured
@@ -354,7 +366,7 @@ internal object OrionCommitmentGrammar {
             "manha", "da manha", "de manha", "madrugada", "da madrugada", "de madrugada" -> morning
             "tarde", "da tarde", "de tarde", "noite", "da noite", "de noite" -> later
             else -> {
-                val clock = clockToken.matchEntire(phrase) ?: return null
+                val clock = clockToken.matchEntire(phrase.replace(alternateFourteen, "catorze")) ?: return null
                 val chosen = parseClock(clock, strict = false, standalone = true) ?: return null
                 if (chosen != morning && chosen != later) return null
                 // A repeated "2 e meia" leaves the choice open, unlike "02:30" or "quatorze e trinta".
@@ -377,7 +389,7 @@ internal object OrionCommitmentGrammar {
             LocalTime.NOON.hour
         } else {
             val explicitDigital = isDigitalClock(match)
-            val unprefixed = prep.isEmpty() && standalone
+            val unprefixed = prep.isEmpty() && (standalone || !strict && explicitDigital)
             if (!unprefixed && fold(prep) !in hourPrepositions) return null
             if (strict && period.isEmpty() && unit.isEmpty() && !explicitDigital) return null
             digit.toIntOrNull() ?: hourNumbers[fold(word)] ?: return null

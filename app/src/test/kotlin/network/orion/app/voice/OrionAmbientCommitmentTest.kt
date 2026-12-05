@@ -8,6 +8,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class OrionAmbientCommitmentTest {
+    @Test fun morningMeetingAtHalfPastTenOffersTheSameLocalReviewFromSpokenOrDigitalMinutes() {
+        val captured = Instant.parse("2026-11-28T12:00:00Z") // 09:00 in São Paulo
+        val phrases = listOf("10 e meia", "dez e meia", "10:30", "10h30", "dez e trinta", "10 e 30",
+            "dez horas e trinta minutos").map { "Tenho uma reunião às $it." } +
+            listOf("Tem uma reunião às 10h30.", "Tenho uma reunião. Às 10h30.", "Tenho uma reunião hoje, às dez e meia.")
+        for (phrase in phrases) {
+            val meeting = checkNotNull(OrionAmbientCommitment.parseForReview(phrase, captured, saoPaulo)) { phrase }
+            val review = OrionAmbientReminderReview(WallClock { captured })
+            assertTrue(phrase, review.offer(meeting, captured, UUID.randomUUID(), UUID.randomUUID()))
+            val draft = checkNotNull(review.draft.value)
+            assertEquals(phrase, "Reunião às 10h30", draft.title)
+            assertEquals(phrase, Instant.parse("2026-11-28T12:30:00Z"), draft.scheduledAt)
+            assertTrue(phrase, review.isCurrent(draft))
+            assertNull(phrase, OrionAmbientCommitment.parse(phrase, captured, saoPaulo))
+            assertNull(phrase, OrionAmbientCommitment.parseForReview(phrase, meeting.startsAt, saoPaulo))
+        }
+        for (phrase in listOf("Não tenho uma reunião às 10 e meia.", "Tenho uma reunião às 10 e meia ou às 11.",
+            "Tenho uma reunião às 10 e 60 minutos.", "Tenho uma reunião às 10:15 e 30 minutos.",
+            "Em uma reunião. Às 10h30.", "Não tenho uma reunião. Às 10h30.", "Tenho uma reunião? Às 10h30.")) {
+            assertNull(phrase, OrionAmbientCommitment.parseForReview(phrase, captured, saoPaulo))
+        }
+    }
+
     @Test fun sameTimeMeetingsWithDifferentParticipantsRetainTheirNamesForReviewOnly() {
         val now = Instant.parse("2026-11-28T13:00:00Z")
         for (participant in listOf("Ana", "Bia")) {
@@ -53,6 +76,56 @@ class OrionAmbientCommitmentTest {
         assertNull(OrionAmbientCommitment.parse("Tenho uma reunião meio dia", morning, saoPaulo))
         val nextDay = checkNotNull(OrionAmbientCommitment.parse("Tenho reunião amanhã ao meio-dia.", morning, saoPaulo))
         assertEquals(noon.plusSeconds(86_400), nextDay.startsAt)
+    }
+
+    @Test fun halfPastNoonInAPersonalMeetingBindsTheEventAndNoticeToTheSameCivilDate() {
+        val morning = Instant.parse("2026-11-28T14:37:00Z")
+        val meetingTime = Instant.parse("2026-11-28T15:30:00Z")
+        for (phrase in listOf("Tenho uma reunião meio dia e meia", "Tenho reunião ao meio-dia e meia.",
+            "Tenho uma reunião, meio dia e meia.", "Tenho uma reunião às 12h30.",
+            "Tenho uma reunião 12h30.", "Tenho uma reunião, 12:30.")) {
+            val result = OrionAmbientCommitment.interpretForReview(phrase, morning, saoPaulo)
+            assertTrue(phrase, result is OrionCommitmentInterpretation.Ready)
+            val meeting = (result as OrionCommitmentInterpretation.Ready).commitment
+            assertEquals(phrase, meetingTime, meeting.startsAt)
+            assertEquals(phrase, meetingTime.minusSeconds(600), meeting.interactiveReminderAt(morning))
+            assertEquals(phrase, meetingTime, OrionAmbientCommitment.parseForReview(phrase, morning, saoPaulo)?.startsAt)
+            assertNull(phrase, OrionAmbientCommitment.parse(phrase, morning, saoPaulo))
+        }
+        assertNull(OrionAmbientCommitment.parse("Tenho uma reunião amanhã ao meio-dia e meia.", morning, saoPaulo))
+        assertNull(OrionAmbientCommitment.parse("Tenho uma reunião amanhã 12h30.", morning, saoPaulo))
+        for (phrase in listOf("Tenho uma reunião meio dia e meia ou às 13h.", "Tenho uma reunião meio dia e meia da noite.",
+            "Tenho uma reunião ao meio dia e 75 minutos.", "Tenho uma reunião meio dia de meia.",
+            "Tenho uma reunião 12.", "Tenho uma reunião, 12 minutos.")) {
+            assertSame(phrase, OrionCommitmentInterpretation.Unrecognized,
+                OrionAmbientCommitment.interpretForReview(phrase, morning, saoPaulo))
+        }
+    }
+
+    @Test fun anUndatedMeetingUsesTheNextFutureOccurrenceOfHalfPastNoon() {
+        val today = Instant.parse("2026-11-28T15:30:00Z")
+        val tomorrow = Instant.parse("2026-11-29T15:30:00Z")
+        for (now in listOf(today, today.plusSeconds(1))) {
+            val inferred = OrionAmbientCommitment.interpretForReview("Tenho uma reunião meio dia e meia", now, saoPaulo)
+            assertEquals(tomorrow, (inferred as? OrionCommitmentInterpretation.Ready)?.commitment?.startsAt)
+            assertSame(OrionCommitmentInterpretation.Unrecognized,
+                OrionAmbientCommitment.interpretForReview("Tenho uma reunião hoje meio dia e meia", now, saoPaulo))
+        }
+    }
+
+    @Test fun anUndatedMeetingAnsweredInTwoTurnsUsesTheLocalDateOfTheAnswer() {
+        val dialogue = OrionReminderDialogue()
+        val midnight = Instant.parse("2026-11-29T03:00:00Z")
+        val event = Instant.parse("2026-11-29T15:30:00Z")
+        assertTrue(dialogue.interpretSpoken("Tenho uma reunião.", midnight.minusSeconds(1), saoPaulo) is OrionReminderQuestion)
+        val draft = dialogue.interpretSpoken("Meio-dia e meia.", midnight, saoPaulo) as? OrionSpokenReminder
+        assertEquals(event, draft?.automaticReminder?.startsAt)
+        assertEquals(event.minusSeconds(600), draft?.civilTime?.toInstant())
+
+        assertTrue(dialogue.interpretSpoken("Tenho uma reunião hoje.", midnight.minusSeconds(1), saoPaulo) is OrionReminderQuestion)
+        assertNull(dialogue.interpretSpoken("Meio-dia e meia.", midnight, saoPaulo))
+        assertTrue(dialogue.interpretSpoken("Tenho uma reunião.", midnight.minusSeconds(1), saoPaulo) is OrionReminderQuestion)
+        assertNull(dialogue.interpretSpoken("Meio-dia e meia.", midnight, ZoneId.of("Europe/Lisbon")))
     }
 
     @Test fun liveReviewReusesTheArchivedRequestAndExpiresAtTheMeeting() {

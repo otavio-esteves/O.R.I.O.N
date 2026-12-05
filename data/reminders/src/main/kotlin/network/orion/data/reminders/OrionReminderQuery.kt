@@ -9,11 +9,13 @@ import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.reminders.*
 import network.orion.core.security.*
 import network.orion.data.database.OrionDatabase
+import network.orion.data.database.ReminderEntity
 import org.json.JSONObject
 
 /** MAIN-only read adapter. Legacy opaque/corrupt content stays explicitly unreadable. */
 class OrionReminderQuery(private val database: OrionDatabase, private val encryption: OrionFieldEncryption,
-    private val clock: network.orion.core.time.WallClock) : ReminderQuery {
+    private val clock: network.orion.core.time.WallClock,
+    private val expectedLegacyTitle: (ReminderEntity) -> String? = { null }) : ReminderQuery {
     override fun get(request: GetReminders): ReminderPage {
         val after = request.after
         val rows = database.reminders().page(after?.createdAtMillis ?: Long.MAX_VALUE, after?.id?.toString(), request.limit + 1)
@@ -24,7 +26,7 @@ class OrionReminderQuery(private val database: OrionDatabase, private val encryp
 
     fun find(id: UUID): ReminderSummary? = database.reminders().find(id.toString())?.let(::select)
 
-    private fun select(row: network.orion.data.database.ReminderEntity): ReminderSummary {
+    private fun select(row: ReminderEntity): ReminderSummary {
             val id = UUID.fromString(row.reminderId)
             var state = ReminderContentState.UNREADABLE
             var title: String? = null
@@ -33,8 +35,10 @@ class OrionReminderQuery(private val database: OrionDatabase, private val encryp
                 when (val result = encryption.decrypt(parsed.envelope, FieldEncryptionContext("reminder/$id", "content", 1))) {
                     is FieldDecryptionResult.Plaintext -> {
                         val clear = result.copyBytes()
-                        try { title = decodeContent(id, clear); if (title != null) state = ReminderContentState.READABLE }
-                        finally { clear.fill(0) }
+                        try {
+                            title = decodeContent(id, clear) ?: legacyTitle(row, clear)
+                            if (title != null) state = ReminderContentState.READABLE
+                        } finally { clear.fill(0) }
                     }
                     is FieldDecryptionResult.Failure -> if (result.reason in setOf(FieldCryptoFailure.KEY_UNAVAILABLE,
                         FieldCryptoFailure.KEY_INVALIDATED, FieldCryptoFailure.CRYPTO_UNAVAILABLE)) state = ReminderContentState.KEY_UNAVAILABLE
@@ -42,6 +46,13 @@ class OrionReminderQuery(private val database: OrionDatabase, private val encryp
             }
             return ReminderSummary(id, title, ReminderState.valueOf(row.status.name), row.version, state, Instant.ofEpochMilli(row.scheduledAt), row.zoneId, row.precision.name, alertState(row),
                 createdAt = Instant.ofEpochMilli(row.createdAt))
+    }
+
+    private fun legacyTitle(row: ReminderEntity, clear: ByteArray): String? {
+        if (clear.size !in 1..OrionCreateReminderPreparer.MAX_TITLE_UTF8_BYTES) return null
+        val title = expectedLegacyTitle(row) ?: return null
+        val expected = title.toByteArray(Charsets.UTF_8)
+        return try { title.takeIf { clear.contentEquals(expected) } } finally { expected.fill(0) }
     }
 
     private fun alertState(row: network.orion.data.database.ReminderEntity): ReminderAlertState {

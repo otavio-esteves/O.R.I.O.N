@@ -66,17 +66,6 @@ internal class OrionVoiceCapture(
         capture.start()
     }
 
-    /** A final answer for the visible energy prompt. No submit, history, transcript preview or Skill. */
-    suspend fun recognizePowerAnswer(): Int {
-        requireCaptureAuthority()
-        job = currentCoroutineContext()[Job]
-        return try {
-            val text = captureTranscript()?.text ?: return network.orion.voice.ipc.OrionPowerNotice.UNRECOGNIZED
-            requireCaptureAuthority()
-            network.orion.voice.ipc.OrionPowerNotice.classify(text)
-        } finally { job = null }
-    }
-
     fun finishCapture() {
         finishRequested.set(true)
     }
@@ -114,9 +103,9 @@ internal class OrionVoiceCapture(
             ambientSuspension = OrionAmbientAudioPriority.beginInteractive()
             requireCaptureAuthority()
             val transcript = captureTranscript {
-                processingCue = turn.launch {
+                processingCue = turn.launchOrionProcessingCue {
                     requireCaptureAuthority()
-                    try { playOrionBundledVoiceReply(context, ORION_PROCESSING_REPLY) }
+                    try { speakOrionVoiceReply(context, ORION_PROCESSING_REPLY, id.toString()) }
                     catch (cancelled: CancellationException) { throw cancelled }
                     catch (_: RuntimeException) { /* Transcription continues if playback fails. */ }
                 }
@@ -130,7 +119,8 @@ internal class OrionVoiceCapture(
                 ?: return report(OrionVoiceSessionState.CORE_UNAVAILABLE)
             requireCaptureAuthority()
             if (reply.text != null) {
-                processingCue?.join()
+                // The final reply takes priority over the optional processing announcement.
+                processingCue?.cancelAndJoin()
                 requireCaptureAuthority()
                 report(OrionVoiceSessionState.SPEAKING, reply.text, reply.confirmation)
                 try { speakOrionVoiceReply(context, reply.text, id.toString()) }
@@ -149,7 +139,7 @@ internal class OrionVoiceCapture(
         } finally {
             try {
                 withContext(NonCancellable) {
-                    processingCue?.join()
+                    processingCue?.cancelAndJoin()
                     try {
                         if (core.state == VoiceCoreConnectionState.CONNECTED) core.cancel(requestId)
                     } finally { core.disconnect() }
@@ -163,7 +153,7 @@ internal class OrionVoiceCapture(
 
     private class CapturedTranscript(val text: String, val capturedAt: Instant)
 
-    private suspend fun captureTranscript(onRecordedSpeech: () -> Unit = {}): CapturedTranscript? = coroutineScope {
+    private suspend fun captureTranscript(onRecordedSpeech: () -> Unit): CapturedTranscript? = coroutineScope {
         var reservation: Closeable? = null
         var recognizer: OrionLocalRecognition? = null
         val preferParakeet = optionalRecognition { OrionParakeet.available(context) } == true
@@ -182,10 +172,6 @@ internal class OrionVoiceCapture(
         try {
             val maxSamples = if (preferParakeet) OrionVoiceActivityDetection.maxInteractiveSamples
                 else OrionVoiceActivityDetection.maxSamples
-            if (!recorderLock.tryLock()) {
-                report(OrionVoiceSessionState.RESOURCE_BUSY)
-                return@coroutineScope null
-            }
             val pcm = try {
                 OrionVoiceRecorder(context).capture(finishRequested::get, ::requireCaptureAuthority, maxSamples,
                     visualMeter, shortTurn?.let { decision -> { short -> decision.complete(short) } }) {
@@ -200,7 +186,7 @@ internal class OrionVoiceCapture(
             } catch (_: IllegalStateException) {
                 report(OrionVoiceSessionState.MICROPHONE_UNAVAILABLE)
                 return@coroutineScope null
-            } finally { recorderLock.unlock() }
+            }
             if (pcm == null) {
                 Log.i("orion_voice_capture", "CAPTURE_NO_SPEECH")
                 report(OrionVoiceSessionState.NO_SPEECH)
@@ -361,8 +347,13 @@ internal class OrionVoiceCapture(
     companion object {
         private val operationIds = AtomicLong()
         private val captureLock = Mutex()
-        private val recorderLock = Mutex()
 
         fun nextOperationId(): Long = operationIds.incrementAndGet()
     }
+}
+
+/** Let a fast answer speak directly. Cancelling the turn also cancels the pending cue. */
+internal fun CoroutineScope.launchOrionProcessingCue(play: suspend () -> Unit): Job = launch {
+    delay(1_000)
+    play()
 }

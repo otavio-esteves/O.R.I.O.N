@@ -10,9 +10,11 @@ import javax.crypto.spec.SecretKeySpec
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import network.orion.app.tasks.OrionCreateTaskActionStore
+import network.orion.app.chat.OrionWrittenDraft
 import network.orion.core.actions.IdempotencyKeyPolicy
 import network.orion.core.commands.tasks.OrionCreateTaskPreparer
 import network.orion.core.health.CoreReadiness
@@ -51,6 +53,7 @@ class OrionVoiceIngressTest {
         val id = UUID.randomUUID()
         val trace = UUID.randomUUID()
         val elapsed = TestTimeSource()
+        val preview = OrionVoiceTranscriptPreview()
         val ingress = OrionVoiceIngress(db, crypto, clock, barrier, { ready }, { true }, { 50 }, { 0 },
             { error("A question must not prepare a task.") }, conversationScope = this,
             answerQuestion = { _, correlation, _ ->
@@ -58,8 +61,33 @@ class OrionVoiceIngressTest {
                 check(db.ingress().count() == 0)
                 started.complete(Unit)
                 finish.await()
-            }, timeSource = elapsed)
+            }, timeSource = elapsed, transcriptPreview = preview,
+            foregroundReminder = { error("An unregistered assistant turn cannot schedule a reminder.") })
         try {
+            for ((text, expected) in listOf("Órion?" to "Estou aqui.", "Oriental." to
+                "Ouvi “oriental”. Você quis me chamar ou quer saber algo sobre essa palavra?",
+                "Tenho uma reunião quatro e meia." to "Para criar esse lembrete, abra o O.R.I.O.N., toque em Falar e repita o pedido.",
+                "Você criou meu lembrete?" to "Não tenho uma confirmação desse lembrete aqui. Confira na tela Lembretes.")) {
+                val call = VoiceUtteranceRequest(IpcSchemaVersion(1), UUID.randomUUID(), UUID.randomUUID(), text, true,
+                    "pt-BR", at, OrionVoiceSource.PUSH_TO_TALK, 0, UUID.randomUUID())
+                assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(call))
+                ingress.drain()
+                assertEquals(expected, ingress.responses(call.requestId).first().textDelta)
+                assertEquals(OrionVoiceTerminalState.SUCCEEDED, ingress.responses(call.requestId).last().terminalState)
+            }
+            val session = UUID.randomUUID()
+            val memory = MutableStateFlow<OrionWrittenDraft.Memory?>(null)
+            preview.watch(session, MutableStateFlow(null), MutableStateFlow(null), memory = memory)
+            val preference = VoiceUtteranceRequest(IpcSchemaVersion(1), UUID.randomUUID(), session,
+                "Orion, guarda na memória que prefiro café sem açúcar.", true, "pt-BR", at, OrionVoiceSource.PUSH_TO_TALK, 0, trace)
+            assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(preference))
+            ingress.drain()
+            assertEquals("prefiro café sem açúcar.", memory.value?.content)
+            assertTrue(ingress.responses(preference.requestId).first().textDelta.orEmpty().contains("Memórias"))
+            assertFalse(started.isCompleted)
+            assertEquals(0, db.ingress().count())
+            preview.stop(session)
+
             val request = VoiceUtteranceRequest(IpcSchemaVersion(1), id, UUID.randomUUID(), "Tudo bem?", true,
                 "pt-BR", at, OrionVoiceSource.PUSH_TO_TALK, 0, trace)
             assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(request))
@@ -233,6 +261,16 @@ class OrionVoiceIngressTest {
             restarted.drain()
             assertTrue(createIngress().responses(queryId).isEmpty())
             assertEquals(1, proposals)
+
+            val naturalTask = submitText("Orion, você pode adicionar comprar pão à minha lista de tarefas?")
+            repeat(2) { restarted.drain() }
+            assertEquals(2, proposals)
+            val proposed = checkNotNull(db.actions().findByKey(policy.scope, naturalTask.toString()))
+            assertEquals(network.orion.core.actions.ActionStatus.NEEDS_CONFIRMATION, proposed.status)
+            assertEquals(proposed.actionId, db.actions().taskConfirmations(10).single { it.idempotencyKey == naturalTask.toString() }.actionId)
+            val naturalReply = restarted.responses(naturalTask)
+            assertEquals(OrionVoiceTerminalState.SUCCEEDED, naturalReply.last().terminalState)
+            assertTrue(naturalReply.all { it.requiresConfirmation })
         } finally { db.close() }
     }
 }

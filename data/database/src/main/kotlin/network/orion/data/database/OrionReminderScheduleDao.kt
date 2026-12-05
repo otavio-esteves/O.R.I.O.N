@@ -22,7 +22,7 @@ abstract class OrionReminderScheduleDao {
 
     @Query("""SELECT reminder.* FROM orion_reminders AS reminder
         INNER JOIN orion_action_requests AS owned_action ON owned_action.actionId = reminder.deliveryActionId
-        WHERE reminder.status = 'PENDING' AND owned_action.status = 'CONFIRMED' AND owned_action.skill IN ('reminder.deliver','reminder.speak','reminder.ambient.speak')
+        WHERE reminder.status = 'PENDING' AND owned_action.status = 'CONFIRMED' AND owned_action.skill IN ('reminder.deliver','reminder.speak','reminder.ambient.speak','reminder.workday.speak','reminder.meeting.speak')
         AND reminder.scheduledAt <= :now AND (:after IS NULL OR reminder.reminderId > :after)
         ORDER BY reminder.reminderId LIMIT :limit""")
     protected abstract fun confirmedDuePage(after: String?, now: Long, limit: Int): List<ReminderEntity>
@@ -77,6 +77,10 @@ abstract class OrionReminderScheduleDao {
     open fun bindAmbientDelivery(id: String, deliveryActionId: String, at: Long): ActionMutation =
         bindAuthorizedDelivery(id, 0, 1, deliveryActionId, at, setOf(AMBIENT_DELIVERY_SKILL))
 
+    @Transaction
+    open fun bindForegroundDelivery(id: String, at: Long): ActionMutation =
+        bindAuthorizedDelivery(id, 0, 1, id, at, FOREGROUND_DELIVERY_SKILLS)
+
     private fun bindAuthorizedDelivery(id: String, expectedVersion: Long, generation: Long, deliveryActionId: String,
         at: Long, allowedSkills: Set<String>): ActionMutation {
         validateBinding(id, expectedVersion, generation, deliveryActionId)
@@ -85,7 +89,7 @@ abstract class OrionReminderScheduleDao {
             row.fireGeneration == Long.MAX_VALUE || generation != row.fireGeneration + 1) return ActionMutation.CONFLICT
         val owner = action(deliveryActionId) ?: return ActionMutation.CONFLICT
         if (owner.skill !in allowedSkills || owner.status != ActionStatus.CONFIRMED ||
-            (owner.skill == AMBIENT_DELIVERY_SKILL && owner.requiresConfirmation)) return ActionMutation.CONFLICT
+            (owner.skill in POLICY_DELIVERY_SKILLS && owner.requiresConfirmation)) return ActionMutation.CONFLICT
         ensureEventCapacity()
         if (bind(id, expectedVersion, row.fireGeneration, generation, deliveryActionId, at) != 1) return ActionMutation.CONFLICT
         insertEvent(event(row, "REMINDER_DELIVERY_CONFIRMED", at, owner.correlationId))
@@ -217,6 +221,10 @@ abstract class OrionReminderScheduleDao {
         const val DELIVERY_SKILL = "reminder.deliver"
         private const val AMBIENT_DELIVERY_SKILL = "reminder.ambient.speak"
         private val USER_DELIVERY_SKILLS = setOf(DELIVERY_SKILL, "reminder.speak")
-        private val DELIVERY_SKILLS = USER_DELIVERY_SKILLS + AMBIENT_DELIVERY_SKILL
+        private const val MEETING_DELIVERY_SKILL = "reminder.meeting.speak"
+        private const val WORKDAY_DELIVERY_SKILL = "reminder.workday.speak"
+        private val FOREGROUND_DELIVERY_SKILLS = setOf(WORKDAY_DELIVERY_SKILL, MEETING_DELIVERY_SKILL)
+        private val POLICY_DELIVERY_SKILLS = FOREGROUND_DELIVERY_SKILLS + AMBIENT_DELIVERY_SKILL
+        private val DELIVERY_SKILLS = USER_DELIVERY_SKILLS + POLICY_DELIVERY_SKILLS
     }
 }

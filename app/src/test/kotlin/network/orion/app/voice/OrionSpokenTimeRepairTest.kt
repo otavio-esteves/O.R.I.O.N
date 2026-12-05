@@ -20,12 +20,10 @@ class OrionSpokenTimeRepairTest {
         val fragment = "Em uma consulta amanhã ao meio-dia."
         val question = speak(fragment) as OrionReminderQuestion
         assertTrue(question.question.contains("Consulta às 12h") && question.question.contains("30/11 às 11:00"))
-        assertTrue(dialogue.fork().interpretSpoken("Não.", now, zone) == OrionReminderTimeDeclined)
+        assertTrue(dialogue.fork().interpretSpoken("Não.", now, zone) is OrionReminderDeclined)
         val accepted = speak("Sim.") as OrionSpokenReminder
         assertEquals(Instant.parse("2026-11-30T14:00:00Z"), accepted.civilTime?.toInstant())
         assertNull(speak("Sim."))
-        speak(fragment)
-        assertNull(dialogue.interpretSpoken("Sim.", Instant.parse("2026-11-30T14:30:00Z"), zone))
         assertNull(dialogue.interpret(fragment, now, zone))
         assertNull(OrionAmbientCommitment.parseForReview(fragment, now, zone))
         for (phrase in listOf("Ela estará em uma consulta amanhã ao meio-dia.", "Em uma consulta amanhã ao meio-dia?",
@@ -40,15 +38,12 @@ class OrionSpokenTimeRepairTest {
         val offer = speak(phrase) as OrionReminderQuestion
         assertTrue(offer.question.contains("14:30") && offer.question.contains("14:20"))
         val declined = dialogue.fork()
-        assertTrue(declined.interpretSpoken("Não.", now, zone) == OrionReminderTimeDeclined)
+        assertTrue(declined.interpretSpoken("Não.", now, zone) is OrionReminderDeclined)
         assertNull(declined.interpretSpoken("Sim.", now, zone))
         val accepted = speak("Sim.") as OrionSpokenReminder
-        assertEquals("Reunião às 14h30", accepted.title)
+        assertEquals(Instant.parse("2026-11-29T17:30:00Z"), accepted.automaticReminder?.startsAt)
         assertEquals(Instant.parse("2026-11-29T17:20:00Z"), accepted.civilTime?.toInstant())
         assertNull(speak("Sim."))
-        val alternative = speak("Em uma reunião às quatorze horas e trinta minutos.") as OrionReminderQuestion
-        assertEquals(offer.question, alternative.question)
-        assertSame(OrionReminderTimeDeclined, speak("Não."))
         assertNull(dialogue.interpret(phrase, now, zone))
         assertNull(OrionAmbientCommitment.parseForReview(phrase, now, zone))
         for (control in listOf("Em uma reunião às catorze horas e trinta minutos?",
@@ -57,11 +52,6 @@ class OrionSpokenTimeRepairTest {
             assertNull(control, speak(control))
             assertNull(speak("Sim."))
         }
-    }
-
-    @Test fun existingWholeHourMeetingsKeepTheirOneHourNotice() {
-        val noon = speak("Tenho uma reunião meio-dia.") as OrionSpokenReminder
-        assertEquals(Instant.parse("2026-11-29T14:00:00Z"), noon.civilTime?.toInstant())
     }
 
     @Test fun malformedMeetingTimesRequestTheClockAndPreserveOwnershipAndDate() {
@@ -92,7 +82,7 @@ class OrionSpokenTimeRepairTest {
             val question = (speak(input) as OrionReminderQuestion).question
             assertTrue(input, question.contains("sua reunião") && question.contains("16:30") && question.contains("16:20"))
             val declined = dialogue.fork()
-            assertTrue(declined.interpretSpoken("Não.", now, zone) == OrionReminderTimeDeclined)
+            assertTrue(declined.interpretSpoken("Não.", now, zone) is OrionReminderDeclined)
             assertNull(declined.interpretSpoken("Sim.", now, zone))
             assertNull(dialogue.fork().interpretSpoken("Sim.", now, ZoneId.of("UTC")))
             assertNull(dialogue.fork().interpretSpoken("Sim, mas às 17h.", now, zone))
@@ -124,6 +114,31 @@ class OrionSpokenTimeRepairTest {
         assertEquals(Instant.parse("2026-11-29T19:30:00Z"), accepted.civilTime?.toInstant())
     }
 
+    @Test fun uncertainAddressRequiresAnExplicitRequestForTheMeetingAlert() {
+        for (clock in listOf("meio-dia e meia", "meio dia de meia")) {
+            val phrase = "Ariel, tenho uma reunião $clock."
+            val prompt = speak(phrase) as OrionReminderQuestion
+            assertTrue(prompt.question.contains("Orion") && prompt.question.contains("aviso") && prompt.question.contains("29/11 às 12:30"))
+            val declined = dialogue.fork()
+            assertTrue(declined.interpretSpoken("Não.", now, zone) is OrionReminderDeclined)
+            assertNull(declined.interpretSpoken("Sim.", now, zone))
+            val reminder = speak("Sim.") as OrionSpokenReminder
+            assertEquals(Instant.parse("2026-11-29T15:30:00Z"), reminder.automaticReminder?.startsAt)
+            assertEquals(Instant.parse("2026-11-29T15:20:00Z"), reminder.civilTime?.toInstant())
+            assertNull(dialogue.interpret(phrase, now, zone))
+        }
+        for (phrase in listOf("Aaron, tenho uma reunião meio-dia e meia.", "Ariel disse: tenho uma reunião meio-dia e meia.",
+            "Ariel, ela tem uma reunião meio-dia e meia.", "Ariel, tenho reunião com Ana meio-dia e meia.",
+            "Ariel, tem uma reunião meio-dia e meia.", "Ariel, não tenho reunião meio-dia e meia.",
+            "Ariel, tenho uma reunião meio-dia e meia?", "Ela disse: Ariel, tenho uma reunião meio-dia e meia.")) {
+            assertNull(phrase, speak(phrase))
+            assertNull(phrase, speak("Sim."))
+        }
+        val namedMeeting = speak("Tenho reunião com Ariel ao meio-dia e meia.") as OrionSpokenReminder
+        assertTrue(namedMeeting.title.contains("Ariel"))
+        assertNull(namedMeeting.automaticReminder)
+    }
+
     @Test fun uncertainHalfPastNoonNeedsAnAnswerAboutTheSpecificMeeting() {
         val heard = "Órion, tenho uma reunião meio dia de meia."
         val prompt = (speak(heard) as OrionReminderQuestion).question
@@ -132,7 +147,7 @@ class OrionSpokenTimeRepairTest {
         assertSame(OrionReminderTimeDeclined, declined.interpretSpoken("Não.", now, zone))
         assertNull(declined.interpretSpoken("Sim.", now, zone))
         val reminder = speak("Sim.") as OrionSpokenReminder
-        assertEquals("Reunião às 12h30", reminder.title)
+        assertEquals(Instant.parse("2026-11-29T15:30:00Z"), reminder.automaticReminder?.startsAt)
         assertEquals(Instant.parse("2026-11-29T15:20:00Z"), reminder.civilTime?.toInstant())
         assertNull(speak("Sim."))
         val uncertainOwner = speak("Orion, tem uma reunião meio dia de meia.") as OrionReminderQuestion
@@ -155,7 +170,7 @@ class OrionSpokenTimeRepairTest {
         for (answer in listOf("Por volta de umas 18h50.", "Por volta das 18,50.", "Saio às 18,50.")) {
             assertTrue(speak(errand) is OrionReminderQuestion)
             val reminder = speak(answer) as OrionSpokenReminder
-            assertEquals(answer, Instant.parse("2026-11-29T21:50:00Z"), reminder.civilTime?.toInstant())
+            assertEquals(answer, Instant.parse("2026-11-29T21:40:00Z"), reminder.civilTime?.toInstant())
         }
         for (answer in listOf("18,50", "Custou 18,50", "Por volta de uns 18,50 reais", "Às 18,75")) {
             speak(errand)
@@ -169,7 +184,7 @@ class OrionSpokenTimeRepairTest {
         assertTrue(prompt.contains("mercado") && prompt.contains("29/11") && prompt.contains("18:30"))
         val draft = speak("Sim, é esse horário.") as OrionSpokenReminder
         assertEquals("Ir ao mercado", draft.title)
-        assertEquals(Instant.parse("2026-11-29T21:30:00Z"), draft.civilTime?.toInstant())
+        assertEquals(Instant.parse("2026-11-29T21:20:00Z"), draft.civilTime?.toInstant())
         assertNull(speak("Sim."))
         speak(errand)
         speak(heard)

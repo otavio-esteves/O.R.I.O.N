@@ -3,6 +3,7 @@ package network.orion.app.reminders
 import java.time.Duration
 import java.time.Instant
 import java.util.UUID
+import network.orion.app.reminderdelivery.OrionForegroundNotice
 import network.orion.core.actions.*
 import network.orion.core.commands.reminders.*
 import network.orion.core.health.CoreReadiness
@@ -50,7 +51,7 @@ internal class OrionReminderKernel(private val db: OrionDatabase, encryption: Or
     private val owned = OrionOwnedReminderStore(db, encryption, clock)
     private val createRunner = OrionCreateReminderRunner(db, actions, owned, clock, barrier)
     private val statusRunner = OrionReminderStatusRunner(db, actions, statusOwned, clock, barrier)
-    val query = OrionReminderQuery(db, encryption, clock)
+    val query = OrionReminderQuery(db, encryption, clock) { OrionForegroundNotice.legacyTitle(it, actions) }
     private var processingId: UUID? = null // Only touched under barrier admission; no coroutine suspension.
     private val store = OrionDurableIngressStore(db, encryption, clock, barrier, LocalIngressConsumer { payload ->
         processingId = payload.ingressId

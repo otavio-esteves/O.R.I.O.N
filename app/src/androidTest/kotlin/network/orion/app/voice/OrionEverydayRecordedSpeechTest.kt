@@ -35,7 +35,7 @@ class OrionEverydayRecordedSpeechTest {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val profile = InstrumentationRegistry.getArguments().getString("orion_voice_fixture")
         val shortMeeting = profile == "colloquial_meeting"
-        assumeTrue(shortMeeting || profile == "everyday_dialogue")
+        assumeTrue(shortMeeting || profile == "everyday_dialogue" || profile == "private_reference")
         val at = Instant.parse("2026-11-29T13:00:00Z")
         val zone = ZoneId.of("America/Sao_Paulo")
         val dialogue = OrionReminderDialogue()
@@ -56,7 +56,7 @@ class OrionEverydayRecordedSpeechTest {
                     return final as? OrionSpokenReminder
                 }
                 for (control in listOf("negated", "question")) {
-                    assertFalse(control, hear("duas-e-meia-$control") is OrionSpokenReminder)
+                    assertNull(control, (hear("duas-e-meia-$control") as? OrionSpokenReminder)?.automaticReminder)
                     dialogue.clear()
                 }
                 // A different native kernel can corroborate the clock directly. Otherwise the session
@@ -73,13 +73,13 @@ class OrionEverydayRecordedSpeechTest {
                     if (repeated is OrionReminderQuestion) {
                         assertTrue("The user must be offered the acoustically recovered time", "14:30" in repeated.question)
                         val declined = dialogue.fork()
-                        assertTrue(declined.interpretSpoken("Não.", at, zone) == OrionReminderTimeDeclined)
+                        assertTrue(declined.interpretSpoken("Não.", at, zone) is OrionReminderDeclined)
                         assertNull(declined.interpretSpoken("Sim.", at, zone))
                     }
                     repeated
                 }
                 val reminder = confirmed(initial)
-                assertEquals("Reunião às 14h30", reminder?.title)
+                assertEquals(Instant.parse("2026-11-29T17:30:00Z"), reminder?.automaticReminder?.startsAt)
                 assertEquals(Instant.parse("2026-11-29T17:20:00Z"), reminder?.civilTime?.toInstant())
 
                 for (noon in listOf("doze-e-meia-meeting", "doze-e-trinta-meeting")) {
@@ -88,7 +88,23 @@ class OrionEverydayRecordedSpeechTest {
                     assertTrue("$noon lost its spoken time", Regex("""\b(?:12[h:]30|doze e (?:meia|trinta))\b""",
                         RegexOption.IGNORE_CASE).containsMatchIn(text))
                     val atNoon = confirmed(dialogue.interpretSpoken(text, at, zone))
-                    if (atNoon != null) assertEquals(noon, Instant.parse("2026-11-29T15:20:00Z"), atNoon.civilTime?.toInstant())
+                    if (atNoon != null) assertEquals(noon, Instant.parse("2026-11-29T15:30:00Z"), atNoon.automaticReminder?.startsAt)
+                }
+                return@withRecordedSpeech
+            }
+            if (profile == "private_reference") {
+                val markers = listOf("meeting" to Regex("reuni[ãa]o", RegexOption.IGNORE_CASE),
+                    "time" to Regex("""9[,:h.]?50|nove e cinquenta""", RegexOption.IGNORE_CASE),
+                    "errand" to Regex("mercado", RegexOption.IGNORE_CASE))
+                for ((name, marker) in markers) {
+                    val (heard, elapsed) = decode(name)
+                    instrumentation.sendStatus(0, Bundle().apply {
+                        putString("referenceCase", name)
+                        putBoolean("markerRecognized", heard != null && marker.containsMatchIn(heard))
+                        putLong("decodeMs", elapsed)
+                        putLong("loadMs", loadMs)
+                    })
+                    assertFalse("Empty recognition output", heard.isNullOrBlank())
                 }
                 return@withRecordedSpeech
             }
@@ -122,14 +138,14 @@ class OrionEverydayRecordedSpeechTest {
                     val refusal = dialogue.fork()
                     repairValid = turn.question.contains("Consulta às 12h") &&
                         turn.question.contains("30/11 às 11:00") &&
-                        refusal.interpretSpoken("Não.", at, zone) == OrionReminderTimeDeclined &&
+                        refusal.interpretSpoken("Não.", at, zone) is OrionReminderDeclined &&
                         refusal.interpretSpoken("Sim.", at, zone) == null
                     finalTurn = dialogue.interpretSpoken("Sim.", at, zone)
                 }
                 val accepted = !text.isNullOrBlank() && when (index) {
                     1 -> matches(turn, "Reunião com a Ana às 19h", "2026-11-29T21:00:00Z")
                     2 -> turn is OrionReminderQuestion
-                    3 -> repairValid && matches(finalTurn, "Ir ao mercado", "2026-11-29T21:30:00Z")
+                    3 -> repairValid && matches(finalTurn, "Ir ao mercado", "2026-11-29T21:20:00Z")
                     4 -> repairValid && matches(finalTurn, "Consulta às 12h", "2026-11-30T14:00:00Z")
                     else -> turn == null
                 }
@@ -186,7 +202,11 @@ internal fun withRecordedSpeech(profile: String?, shortTurn: Boolean,
         val speech = vad.getMethod("speech", ShortArray::class.java, Int::class.javaPrimitiveType)
         fun decode(name: String): Pair<String?, Long> {
             checkResources()
-            val bytes = fixtures.open("orion_everyday_stt/$name.pcm").use { it.readBytes() }
+            val bytes = if (profile == "private_reference") {
+                val file = File(context.cacheDir, "orion_reference_qa/$name.pcm")
+                require(file.length() in 2..320_000)
+                file.readBytes()
+            } else fixtures.open("orion_everyday_stt/$name.pcm").use { it.readBytes() }
             require(bytes.size in 2..320_000 && bytes.size % 2 == 0) { "Invalid synthetic PCM fixture" }
             val pcm = ShortArray(bytes.size / 2)
             ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(pcm)

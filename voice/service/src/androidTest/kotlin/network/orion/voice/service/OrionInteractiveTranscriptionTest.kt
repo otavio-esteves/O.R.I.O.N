@@ -10,7 +10,6 @@ import java.nio.ByteOrder
 import java.text.Normalizer
 import java.util.Locale
 import kotlin.time.TimeSource
-import network.orion.voice.ipc.OrionPowerNotice
 import org.junit.Assert.*
 import org.junit.Assume.assumeTrue
 import org.junit.Test
@@ -228,7 +227,7 @@ class OrionInteractiveTranscriptionTest {
         } finally { bytes.fill(0); raw.fill(0); pcm.fill(0) }
     }
 
-    @Test fun recognizesTheTwoSpokenPowerAnswersAfterThePause() {
+    @Test fun recognizesAffirmativeAndNegativeRepliesAfterThePause() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         assumeTrue(InstrumentationRegistry.getArguments().getString("orion_voice_fixture") == "power_answers")
         val context = instrumentation.targetContext
@@ -237,7 +236,7 @@ class OrionInteractiveTranscriptionTest {
         check(context.getSystemService(PowerManager::class.java).currentThermalStatus < PowerManager.THERMAL_STATUS_SEVERE)
         checkNotNull(OrionParakeet.open(checkNotNull(OrionParakeet.verified(context)))).use { engine ->
             checkNotNull(OrionSileroVad.open(context)).use { vad ->
-                for ((key, expected) in listOf("sim" to OrionPowerNotice.ACCEPT, "nao" to OrionPowerNotice.DECLINE)) {
+                for (key in listOf("sim", "nao")) {
                     vad.reset()
                     val file = File(root, "$key.pcm")
                     require(file.length() in 2L..2L * OrionVoiceActivityDetection.maxInteractiveSamples)
@@ -248,7 +247,7 @@ class OrionInteractiveTranscriptionTest {
                         .first { endpoint.observe(pcm, it) }
                     val utterance = checkNotNull(endpoint.utterance(pcm, end))
                     try {
-                        assertEquals(key, expected, OrionPowerNotice.classify(engine.transcribe(utterance).orEmpty()))
+                        assertEquals(key, tokens(engine.transcribe(utterance).orEmpty()).firstOrNull())
                     } finally { pcm.fill(0); utterance.fill(0); endpoint.clear() }
                 }
             }

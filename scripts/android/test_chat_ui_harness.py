@@ -12,7 +12,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent))
 from chat_ui_protocol import (
-    EXPECTED, F8_SELECTED, F9_SELECTED, F10_SELECTED, F11_SELECTED, F12_SELECTED, SECURITY_SELECTED, SELECTED,
+    EXPECTED, F8_SELECTED, F9_SELECTED, F10_SELECTED, F11_SELECTED, F12_SELECTED, QUALIFICATION_ONLY, SECURITY_SELECTED, SELECTED,
     junit_report, parse_instrumentation, test_identities,
 )
 
@@ -90,7 +90,9 @@ class ChatUiProtocolTest(unittest.TestCase):
         root = Path(__file__).resolve().parents[2]
         for cls, expected in SELECTED.items():
             source = root / 'app/src/androidTest/kotlin/network/orion/app/chat' / (cls.split('.')[-1] + '.kt')
-            self.assertEqual(expected, set(re.findall(r'@Test(?:\([^)]*\))?\s+fun (\w+)', source.read_text())))
+            qualification = QUALIFICATION_ONLY.get(cls, set())
+            self.assertTrue(expected.isdisjoint(qualification))
+            self.assertEqual(expected | qualification, set(re.findall(r'@Test(?:\([^)]*\))?\s+fun (\w+)', source.read_text())))
         self.assertNotIn('OrionChatRealModelTest', ','.join(SELECTED))
 
     def test_f8_and_f9_selections_match_android_sources_and_reject_missing_cases(self):
@@ -100,7 +102,9 @@ class ChatUiProtocolTest(unittest.TestCase):
                 for cls, methods in selection.items():
                     source = root / (cls.replace('.', '/') + '.kt')
                     observed = set(re.findall(r'@Test(?:\([^)]*\))?\s+fun (\w+)', source.read_text()))
-                    self.assertEqual(methods, observed, cls)
+                    qualification = QUALIFICATION_ONLY.get(cls, set())
+                    self.assertTrue(methods.isdisjoint(qualification), cls)
+                    self.assertEqual(methods | qualification, observed, cls)
                 expected = test_identities(selection)
                 self.assertTrue(parse_instrumentation(transcript(expected=expected), 0, expected).successful)
                 missing = transcript(sorted(expected)[:-1], expected=expected)
@@ -272,7 +276,12 @@ class ChatUiRunnerTest(unittest.TestCase):
         self.assertTrue(all('-R' in call and '-r' not in call for call in self.calls if call[3:4] == ['install']))
         self.assertEqual(2, sum(call[3:4] == ['uninstall'] for call in self.calls))
         instrument = next(call for call in self.calls if call[3:6] == ['shell', 'am', 'instrument'])
-        self.assertIn(','.join(SELECTED), instrument)
+        filters = instrument[instrument.index('class') + 1].split(',')
+        self.assertEqual({
+            'network.orion.app.chat.OrionChatInputScreenTest',
+            *(f'network.orion.app.chat.OrionChatScreenTest#{method}'
+              for method in SELECTED['network.orion.app.chat.OrionChatScreenTest']),
+        }, set(filters))
         self.assertNotIn('GGUF', str(instrument))
         self.assertEqual('PASS', json.loads((self.root / 'report/summary.json').read_text())['result'])
 

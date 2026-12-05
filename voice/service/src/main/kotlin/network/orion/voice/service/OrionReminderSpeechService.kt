@@ -9,13 +9,10 @@ import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
-import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.RemoteException
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import kotlinx.coroutines.*
 import network.orion.voice.ipc.IOrionReminderSpeechTicket
 import network.orion.voice.ipc.OrionReminderSpeechProtocol as Speech
@@ -85,8 +82,8 @@ class OrionReminderSpeechService : Service() {
     private suspend fun play(ticket: IOrionReminderSpeechTicket, id: String): Int {
         val audio = getSystemService(AudioManager::class.java) ?: return Speech.NOT_INVOKED
         if (!audible(audio) || OrionAmbientAudioPriority.interactive.value) return Speech.NOT_INVOKED
-        val initialized = CompletableDeferred<Int>()
-        val tts = try { TextToSpeech(this) { initialized.complete(it) } }
+        val output = try { openOrionSelectedVoice(this) ?: return Speech.NOT_INVOKED }
+            catch (cancelled: CancellationException) { throw cancelled }
             catch (_: RuntimeException) { return Speech.NOT_INVOKED }
         val done = CompletableDeferred<Int>()
         val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
@@ -98,19 +95,6 @@ class OrionReminderSpeechService : Service() {
         var invoked = false
         var reservation: OrionAmbientAudioPriority.ReminderReservation? = null
         try {
-            if (withTimeoutOrNull(ENGINE_INIT_TIMEOUT_MS) { initialized.await() } != TextToSpeech.SUCCESS ||
-                !tts.selectOrionOfflinePortugueseVoice() || tts.setAudioAttributes(attributes) != TextToSpeech.SUCCESS) {
-                return Speech.NOT_INVOKED
-            }
-            tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) = Unit
-                override fun onDone(utteranceId: String?) { if (id == utteranceId) done.complete(Speech.SPOKEN) }
-                @Deprecated("Required by the platform.")
-                override fun onError(utteranceId: String?) { if (id == utteranceId) done.complete(Speech.UNKNOWN) }
-                override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                    if (id == utteranceId) done.complete(Speech.UNKNOWN)
-                }
-            })
             return withTimeoutOrNull(Speech.PLAYBACK_TIMEOUT_MS) {
                 reservation = OrionAmbientAudioPriority.tryReserveReminder { done.complete(Speech.UNKNOWN) }
                     ?: return@withTimeoutOrNull Speech.NOT_INVOKED
@@ -121,10 +105,11 @@ class OrionReminderSpeechService : Service() {
                 val text = ticket.takeText(Speech.MAJOR, Speech.MINOR, id) ?: return@withTimeoutOrNull Speech.NOT_INVOKED
                 if (text.isBlank() || text.length > Speech.MAX_TEXT || done.isCompleted || !audible(audio))
                     return@withTimeoutOrNull Speech.NOT_INVOKED
-                invoked = true
-                if (tts.speak(text, TextToSpeech.QUEUE_ADD, Bundle(), id) != TextToSpeech.SUCCESS)
-                    return@withTimeoutOrNull Speech.UNKNOWN
-                done.await()
+                output.play(text, id, begin = {
+                    val allowed = !done.isCompleted && audible(audio)
+                    if (allowed) invoked = true
+                    allowed
+                }, interrupted = done)
             } ?: if (invoked) Speech.UNKNOWN else Speech.NOT_INVOKED
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -132,9 +117,9 @@ class OrionReminderSpeechService : Service() {
             return if (invoked) Speech.UNKNOWN else Speech.NOT_INVOKED
         } finally {
             try {
-                tts.stop()
-                tts.shutdown()
-                if (focused) audio.abandonAudioFocusRequest(focus)
+                try { output.close() } finally {
+                    if (focused) audio.abandonAudioFocusRequest(focus)
+                }
             } finally { reservation?.close() }
         }
     }
@@ -142,7 +127,6 @@ class OrionReminderSpeechService : Service() {
     override fun onDestroy() { scope.cancel(); super.onDestroy() }
 
     private companion object {
-        const val ENGINE_INIT_TIMEOUT_MS = 10_000L
         const val CHANNEL = "orion_reminder_speech"
         const val NOTIFICATION = 0x4f5221
     }
