@@ -74,19 +74,30 @@ and the qualification scope.
 In **Ajustes → Voz**, select the pinned multilingual `ggml-tiny-q5_1.bin`
 model from local storage and grant microphone access on demand. **Falar**
 starts a bounded capture and **Concluir fala** ends it early. The app displays
-the reply and plays bundled Brazilian Portuguese audio for common responses.
-Other replies use an installed offline Portuguese Android voice when available.
+the reply. The standard build uses the installed offline Portuguese voice for
+both the waiting cue and the answer.
 Task creation requires review and exact confirmation on the Tasks screen.
 
-To build the speech qualification variant with Brazilian Portuguese Parakeet, set
-`orionAmbientQualification=true`, `orionAmbientParakeetAar` to the pinned
-Sherpa-ONNX 2.0.3 Android AAR, and `orionAmbientParakeetWeights` to the local
-directory containing `encoder.int8.onnx`, `decoder.int8.onnx`, `joiner.int8.onnx`
-and `tokens.txt`. **Falar** and ambient listening both use these weights. The
-build verifies all four files. The voice session checks their hashes before
-installing or upgrading the model. The original multilingual archive remains
-available for comparison.
+The S21 preview with the selected Portuguese voice uses
+`orionS21CortexPreview=true`, `orionAmbientQualification=true` and
+`orionNeuralVoiceProfile=supertonic-pt`. Set `orionAmbientParakeetAar`
+to the Sherpa-ONNX 2.0.3 Android AAR and `orionNeuralVoiceModel` to the
+`sherpa-onnx-supertonic-3-tts-int8-2026-05-11.tar.bz2` export. Add
+`orionAmbientParakeetWeights` with the absolute path to the directory containing
+`encoder.int8.onnx`, `decoder.int8.onnx`, `joiner.int8.onnx` and `tokens.txt`
+from the pinned Brazilian Portuguese model. Both **Falar** and ambient listening
+use these weights. The build verifies all four files, and the voice session
+verifies them again when installing a fresh copy or upgrading an earlier APK.
+The original multilingual archive is also supported for comparison.
 [Pinned Brazilian Portuguese weights](https://huggingface.co/joaorura/parakeet-tdt-0.6b-v3-ptBR-sherpa-onnx-int8/tree/bf31b612b9ea9602c21b9faf0dec038ff2c9a3fc) · [Recognition measurements](docs/qualification/TranscricaoPTBR-20261204.md)
+
+For the Kokoro profile on the
+same recognizer, supply its INT8 archive and the Piper Phonemize 1.6.1
+AAR through `orionNeuralVoicePhonemizerAar`.
+[Selected preview voice](docs/adr/ADR-0017-voz-portuguesa-na-previa.md) ·
+[Parakeet](docs/adr/ADR-0013-escuta-ambiental-e-avisos-proativos.md) ·
+[Kokoro](docs/adr/ADR-0012-fixed-local-voice-preview.md) ·
+[Android phonemizer](https://github.com/csukuangfj/piper-phonemize/releases/tag/v1.6.1)
 
 The private MAIN gateway and versioned voice IPC follow the
 [F9 software entry decision](docs/adr/ADR-0007-f9-software-entry.md). The
