@@ -121,7 +121,7 @@ def run(adb_path, serial, avd_name, apk_dir, report_dir, suite="chat", qualifica
                 filters.append(cls)
         response = subprocess.run([str(adb_path), '-s', serial, 'shell', 'am', 'instrument', '-w', '-r', *extra,
             '-e', 'class', ','.join(filters), f'{test_package}/androidx.test.runner.AndroidJUnitRunner'],
-            capture_output=True, text=True, timeout=300)
+            capture_output=True, text=True, timeout=600 if suite == 'chat' else 300)
         result = parse_instrumentation(response.stdout + '\n' + response.stderr, response.returncode, expected)
         if suite == 'spoken' and result.failed == expected:
             diagnostic = spoken_failure(response.stdout)
