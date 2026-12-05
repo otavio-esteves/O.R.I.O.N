@@ -1,5 +1,6 @@
 package network.orion.app.adaptive
 
+import network.orion.data.database.ORION_DATABASE_VERSION
 import network.orion.app.openOrionDestination
 import android.app.NotificationManager
 import android.content.Context
@@ -85,8 +86,7 @@ class OrionAdaptiveIntelligenceTest {
         migration.createDatabase(dbName, 12).use {
             it.execSQL("INSERT INTO orion_sentinel_consent (id, enabled, version, evaluationFloor) VALUES (1, 1, 7, 100)")
         }
-        migration.runMigrationsAndValidate(dbName, 14, true, OrionDatabaseMigrations.MIGRATION_12_13,
-            OrionDatabaseMigrations.MIGRATION_13_14).close()
+        migration.runMigrationsAndValidate(dbName, ORION_DATABASE_VERSION, true, *OrionDatabaseMigrations.ALL).close()
         val db = Room.databaseBuilder(context, OrionDatabase::class.java, dbName).build()
         try {
             val consent = checkNotNull(db.sentinel().consent())

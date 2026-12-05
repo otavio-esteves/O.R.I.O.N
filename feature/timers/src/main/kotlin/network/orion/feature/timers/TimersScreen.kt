@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import network.orion.core.commands.timers.*
 import network.orion.core.orchestrator.timers.*
+import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.timers.*
 
 /** Sensitive drafts stay in transient memory; only submitted requests enter encrypted Core storage. */
@@ -47,7 +48,7 @@ fun TimersScreen(gateway: TimerGateway, recoveryVersion: Instant? = null, initia
     var seconds by remember(initialSeconds) { mutableStateOf(initialSeconds.toString()) }
     var submission by remember { mutableStateOf<CreateTimer?>(null) }
     var rows by remember { mutableStateOf<List<TimerSummary>?>(null) }
-    var next by remember { mutableStateOf<UUID?>(null) }
+    var next by remember { mutableStateOf<OrionRecordCursor?>(null) }
     var pending by remember { mutableStateOf<List<TimerConfirmation>>(emptyList()) }
     var activeWork by remember { mutableIntStateOf(0) }
     val busy = activeWork > 0

@@ -24,6 +24,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
 import network.orion.core.commands.tasks.*
 import network.orion.core.orchestrator.tasks.*
+import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.tasks.*
 
 /** Sensitive drafts stay in transient memory; only submitted requests enter encrypted Core storage. */
@@ -42,7 +43,7 @@ fun TasksScreen(gateway: TaskGateway, recoveryVersion: Instant? = null,
     var title by remember { mutableStateOf("") }
     var submission by remember { mutableStateOf<CreateTask?>(null) }
     var rows by remember { mutableStateOf<List<TaskSummary>?>(null) }
-    var next by remember { mutableStateOf<UUID?>(null) }
+    var next by remember { mutableStateOf<OrionRecordCursor?>(null) }
     var pending by remember { mutableStateOf<List<TaskConfirmation>>(emptyList()) }
     var activeWork by remember { mutableIntStateOf(0) }
     val busy = activeWork > 0

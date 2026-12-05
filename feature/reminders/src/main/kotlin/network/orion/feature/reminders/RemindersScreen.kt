@@ -45,6 +45,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import network.orion.core.commands.reminders.*
 import network.orion.core.orchestrator.reminders.*
+import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.reminders.*
 
 /** Sensitive drafts stay in transient memory; only submitted requests enter encrypted Core storage. */
@@ -78,7 +79,7 @@ fun RemindersScreen(gateway: ReminderGateway, recoveryVersion: Instant? = null,
     val context = LocalContext.current
     var submission by remember { mutableStateOf<CreateReminder?>(null) }
     var rows by remember { mutableStateOf<List<ReminderSummary>?>(null) }
-    var next by remember { mutableStateOf<UUID?>(null) }
+    var next by remember { mutableStateOf<OrionRecordCursor?>(null) }
     var pending by remember { mutableStateOf<List<ReminderConfirmation>>(emptyList()) }
     var activeWork by remember { mutableIntStateOf(0) }
     val busy = activeWork > 0

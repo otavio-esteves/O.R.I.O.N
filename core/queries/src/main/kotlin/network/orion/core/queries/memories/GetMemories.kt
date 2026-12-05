@@ -7,10 +7,11 @@ import network.orion.core.model.OrionMemoryDetails
 import network.orion.core.model.OrionMemoryLifecycle
 import network.orion.core.model.OrionMemoryProvenance
 import network.orion.core.model.OrionMemoryStatus
+import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.Query
 
-/** Stable UUID cursor. A query never drains ingress or changes memory state. */
-data class GetMemories(val after: UUID? = null, val limit: Int = 50) : Query<MemoryPage> {
+/** This query never drains ingress or changes memory state. */
+data class GetMemories(val after: OrionRecordCursor? = null, val limit: Int = 50) : Query<MemoryPage> {
     init { require(limit in 1..100) }
 }
 
@@ -31,9 +32,14 @@ class MemorySummary(val memoryId: UUID, val content: String?, val state: MemoryS
     override fun toString() = "MemorySummary(<redacted>)"
 }
 
-class MemoryPage(items: List<MemorySummary>, val next: UUID?) {
+class MemoryPage(items: List<MemorySummary>, val next: OrionRecordCursor?) {
     val items: List<MemorySummary> = Collections.unmodifiableList(ArrayList(items))
-    init { require(items.size <= 100); require(next == null || items.lastOrNull()?.memoryId == next) }
+    init {
+        require(items.size <= 100)
+        require(next == null || items.lastOrNull()?.let {
+            it.memoryId == next.id && it.createdAt?.toEpochMilli() == next.createdAtMillis
+        } == true)
+    }
     override fun toString() = "MemoryPage(<redacted>)"
 }
 

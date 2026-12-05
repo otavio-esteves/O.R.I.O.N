@@ -252,6 +252,8 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
     }
     private var governor = UnavailableResourceGovernor()
     private var database: OrionDatabase? = null
+    internal fun archiveChanges(vararg tables: String) = database?.archiveChanges(*tables)
+        ?: kotlinx.coroutines.flow.flowOf(Unit)
     private var retentionMaintenance: OrionCoreRetentionMaintenance? = null
     private val cortexOwnershipLock = Any()
     private var cortexOwner: network.orion.app.ai.OrionCortexRuntimeOwner? = null

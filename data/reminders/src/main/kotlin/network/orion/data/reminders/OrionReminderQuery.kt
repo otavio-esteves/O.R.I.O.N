@@ -5,6 +5,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.UUID
 import network.orion.core.commands.reminders.*
+import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.reminders.*
 import network.orion.core.security.*
 import network.orion.data.database.OrionDatabase
@@ -14,9 +15,11 @@ import org.json.JSONObject
 class OrionReminderQuery(private val database: OrionDatabase, private val encryption: OrionFieldEncryption,
     private val clock: network.orion.core.time.WallClock) : ReminderQuery {
     override fun get(request: GetReminders): ReminderPage {
-        val rows = database.reminders().page(request.after?.toString(), request.limit + 1)
+        val after = request.after
+        val rows = database.reminders().page(after?.createdAtMillis ?: Long.MAX_VALUE, after?.id?.toString(), request.limit + 1)
         val selected = rows.take(request.limit).map(::select)
-        return ReminderPage(selected, if (rows.size > request.limit) selected.last().reminderId else null)
+        val next = if (rows.size > request.limit) OrionRecordCursor(rows[request.limit - 1].createdAt, selected.last().reminderId) else null
+        return ReminderPage(selected, next)
     }
 
     fun find(id: UUID): ReminderSummary? = database.reminders().find(id.toString())?.let(::select)

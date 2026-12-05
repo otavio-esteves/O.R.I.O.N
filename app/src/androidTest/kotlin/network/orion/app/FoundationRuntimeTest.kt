@@ -1,5 +1,6 @@
 package network.orion.app
 
+import network.orion.data.database.ORION_DATABASE_VERSION
 import android.content.ComponentName
 import android.content.Context
 import android.content.pm.ApplicationInfo
@@ -66,7 +67,7 @@ class FoundationRuntimeTest {
         assertEquals(OrionHealthStatus.UNAVAILABLE, report.subsystems[OrionSubsystem.CORTEX])
         assertEquals(OrionHealthStatus.UNAVAILABLE, report.subsystems[OrionSubsystem.VOICE])
         assertEquals(1, runtime.databaseFormatVersion)
-        assertEquals(14, runtime.databaseSchemaVersion)
+        assertEquals(ORION_DATABASE_VERSION, runtime.databaseSchemaVersion)
         assertEquals(1, runtime.configurationFormatVersion)
         assertNotNull(report.lastRecovery)
     }

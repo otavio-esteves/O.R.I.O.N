@@ -1,5 +1,6 @@
 package network.orion.core.orchestrator.tasks
 
+import java.time.Instant
 import java.util.UUID
 import network.orion.core.commands.tasks.*
 import network.orion.core.queries.tasks.*
@@ -9,7 +10,7 @@ enum class TaskOperationOutcome { APPLIED, QUEUED, REJECTED, UNAVAILABLE }
 
 /** Selected immutable display data. IDs/version are references, never confirmation authority. */
 class TaskConfirmation(val actionId: UUID, val version: Long, val operation: TaskOperation, val title: String?,
-    val targetId: UUID? = null) {
+    val targetId: UUID? = null, val createdAt: Instant? = null) {
     override fun toString() = "TaskConfirmation(<redacted>)"
 }
 

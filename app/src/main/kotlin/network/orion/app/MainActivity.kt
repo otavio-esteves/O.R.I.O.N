@@ -15,8 +15,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import java.util.UUID
 import java.time.ZoneId
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
 import network.orion.core.health.OrionSubsystem
 import network.orion.core.time.AndroidOrionClock
 import network.orion.feature.home.OrionPresence
@@ -207,33 +205,15 @@ class MainActivity : ComponentActivity() {
                 var selectedSection by rememberSaveable { mutableStateOf("") }
                 var receipt by remember { mutableStateOf<String?>(null) }
                 var recordSource by remember { mutableStateOf<String?>(null) }
-                var archive by remember { mutableStateOf<OrionArchivePage?>(null) }
                 val wantsArchive = destination == ORION_HOME || destination == "Arquivo" || destination == "Registro"
-                var reviews by remember { mutableStateOf<List<ArchiveReview>>(emptyList()) }
                 var reviewTarget by rememberSaveable { mutableStateOf<java.util.UUID?>(null) }
                 var archiveRevision by remember { mutableIntStateOf(0) }
+                val observedArchive = rememberOrionArchive(runtime, report.core.readiness.isStartupBarrierOpen,
+                    report.lastRecovery, wantsArchive, destination == "Arquivo", archiveRevision, tasks, timers, memories, reminders)
+                val archive = observedArchive.page
+                val reviews = observedArchive.reviews
                 var reviewId by rememberSaveable(route) { mutableStateOf<UUID?>(null) }
                 var reviewVersion by rememberSaveable(route) { mutableLongStateOf(-1L) }
-                LaunchedEffect(destination == "Arquivo", report.lastRecovery, report.core.readiness, archiveRevision) {
-                    if (destination == "Arquivo" && report.core.readiness.isStartupBarrierOpen) {
-                        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                            reviews = readArchiveReviews(tasks, timers, memories, reminders)
-                            kotlinx.coroutines.awaitCancellation()
-                        }
-                    } else reviews = emptyList()
-                }
-                LaunchedEffect(wantsArchive, report.lastRecovery, report.core.readiness, archiveRevision) {
-                    if (!wantsArchive || !report.core.readiness.isStartupBarrierOpen) {
-                        archive = null
-                        return@LaunchedEffect
-                    }
-                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                        try {
-                            archive = readOrionArchive(tasks, timers, memories, reminders)
-                            kotlinx.coroutines.awaitCancellation()
-                        } finally { archive = null }
-                    }
-                }
                 LaunchedEffect(route) {
                     if (destination != "Chat") reminderDialogue.clear()
                     if (!editor) { writtenDraft = null; sourcePhrase = null; reviewTarget = null }
@@ -322,7 +302,7 @@ class MainActivity : ComponentActivity() {
                             when (result) {
                                 network.orion.core.commands.tasks.TaskStatusResult.QUEUED -> present(existing())
                                 network.orion.core.commands.tasks.TaskStatusResult.REJECTED -> {
-                                    archive = readOrionArchive(tasks, timers, memories, reminders)
+                                    archiveRevision++
                                     archiveMessage = "A tarefa mudou. Confira o estado atual."
                                 }
                                 network.orion.core.commands.tasks.TaskStatusResult.UNAVAILABLE -> archiveMessage = "Não foi possível receber o pedido agora."
@@ -343,7 +323,7 @@ class MainActivity : ComponentActivity() {
                                 TaskOperationOutcome.QUEUED -> "Confirmação recebida. Aguardando o resultado."
                                 TaskOperationOutcome.UNAVAILABLE -> "O pedido está indisponível agora."
                             }
-                            archive = readOrionArchive(tasks, timers, memories, reminders)
+                            if (result == TaskOperationOutcome.REJECTED || result == TaskOperationOutcome.UNAVAILABLE) archiveRevision++
                         } finally { completing = false }
                     }
                 }
@@ -355,7 +335,6 @@ class MainActivity : ComponentActivity() {
                         try {
                             archiveMessage = decideArchiveReview(request, yes, tasks, timers, memories, reminders)
                             reviewId = null
-                            archiveRevision++
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
@@ -405,7 +384,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (destination == ORION_HOME) {
                     var historyLimit by rememberSaveable { mutableIntStateOf(40) }
-                    val entries = archive?.records
+                    val entries = archive?.takeIf { it.records.isNotEmpty() || it.isLoaded("Tudo") && it.unavailable.isEmpty() }?.records
                     val visibleHistory = remember(entries, historyLimit) { entries?.take(historyLimit)?.map { it.entry } }
                     val ambient = if (BuildConfig.ORION_AMBIENT_QUALIFICATION) orionAmbientStatus(this@MainActivity) else null
                     HomeScreen(
@@ -460,10 +439,11 @@ class MainActivity : ComponentActivity() {
                                             reviewId = review.actionId.takeUnless { it == reviewId && reviewVersion == review.version }
                                             reviewVersion = review.version
                                         }
-                                    }, taskChoice, completing, ::resolveCompletion, ::refreshArchive, pendingReview, ::resolveReview)
+                                    }, taskChoice, completing, ::resolveCompletion, ::refreshArchive, pendingReview, ::resolveReview,
+                                    reviewsUnavailable = observedArchive.reviewsUnavailable)
                                 "Registro" -> OrionArchiveDetail(archive?.records?.find { it.entry.id == selectedId && it.entry.destination == selectedSection },
-                                    archive == null, ::open, { open(ORION_HOME) }, tasks, timers, reminders, memories,
-                                    refresh = { archive = readOrionArchive(tasks, timers, memories, reminders) },
+                                    archive?.isLoaded(selectedSection) != true, ::open, { open(ORION_HOME) }, tasks, timers, reminders, memories,
+                                    refresh = { archiveRevision++ },
                                     receipt = receipt, sourcePhrase = recordSource,
                                     today = clock.wallNow().atZone(ZoneId.systemDefault()).toLocalDate())
                                 "Lembretes" -> key(route) { RemindersScreen(reminders, report.lastRecovery, deliveryAlerts,
