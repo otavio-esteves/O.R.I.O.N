@@ -98,6 +98,10 @@ class OrionForegroundConversationTest {
 
         emit(second, OrionVoiceSessionState.NO_SPEECH)
         assertFalse(controller.conversation.value)
+        assertNull(controller.transcript.value)
+        emit(second, OrionVoiceSessionState.SUCCEEDED, "Tem uma reunião, 12h30.")
+        assertNull(completedReply)
+        assertNull(controller.transcript.value)
         assertEquals(2, voice.turns.size)
     }
 
@@ -315,12 +319,16 @@ class OrionForegroundConversationTest {
         val voice = VoiceBinding(instrumentation.targetContext)
         val preview = OrionVoiceTranscriptPreview()
         var focused = true
-        val controller = OrionPushToTalkController(voice, preview, { focused }) { _, _, _ -> }
+        var completedReply: String? = null
+            private set
+        val controller = OrionPushToTalkController(voice, preview, { focused }) { state, text, _ ->
+            if (state == OrionVoiceSessionState.SUCCEEDED) completedReply = text
+        }
 
         fun main(block: () -> Unit) = instrumentation.runOnMainSync { block() }
 
-        fun emit(turn: VoiceBinding.Turn, state: OrionVoiceSessionState) {
-            turn.callback.onState(turn.id, state.name, null, false)
+        fun emit(turn: VoiceBinding.Turn, state: OrionVoiceSessionState, text: String? = null) {
+            turn.callback.onState(turn.id, state.name, text, false)
             instrumentation.waitForIdleSync()
         }
     }

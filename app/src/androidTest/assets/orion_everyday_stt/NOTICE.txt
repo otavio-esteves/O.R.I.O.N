@@ -1,6 +1,7 @@
 Voz sintética em português brasileiro para a instrumentação de lembretes.
 
-As seis falas cotidianas e as duas respostas de confirmação foram sintetizadas localmente usando Piper pt_BR-faber-medium
+As falas cotidianas, as duas respostas de confirmação, “tenho uma reunião quatro e meia” e as três formas
+de “tenho uma reunião duas e meia” (declaração, negação e pergunta) foram sintetizadas localmente usando Piper pt_BR-faber-medium
 (INT8, Sherpa-ONNX). O cartão do modelo atribui o corpus de origem a
 OHF-Voice/voice-datasets sob CC0 e descreve o ajuste a partir da voz lessac.
 https://huggingface.co/rhasspy/piper-voices/tree/main/pt/pt_BR/faber/medium
@@ -21,3 +22,16 @@ a5fb9cf776ab058b00819a418d89a5847eab0196af5f271b699017e3dc61b621  5-limpo.pcm
 f5b81ef94d8dfaa9e055bcaf45ca619151d3659aad92ed752f5fd051373d64ff  6-limpo.pcm
 bb80751d18e7b2f272db7c5b62ce19b93db74edde3a33cd846034ff9ed8fdb49  sim-horario.pcm
 65cd3d165fbcacad9d4d9ddb59f59830243282cca32ae8bd6671e71fa2c71d64  nao-horario.pcm
+82e18bcde27c3f776f55157f3755228409e3712506c56a7d87e417e2b59e88f6  duas-e-meia-meeting.pcm
+aab9c740724364cbe1b5cc06fa1c5d1ebc26f0eee38a5a94999673197c43bdb2  duas-e-meia-negated.pcm
+dcb27f0a2e5488b12e36ea51ee288cc1a5423a978a593321ca4bf2c93c5db75e  duas-e-meia-question.pcm
+8c55ae16f536989a7426ab76a98ac3f3201528a5f13403dc827964b9fb4a5014  quatro-e-meia-meeting.pcm
+
+O controle "Tenho uma reunião doze e meia" foi sintetizado com a mesma voz
+Piper pt_BR-faber-medium INT8, velocidade 1,02 e 400 ms de silêncio nas bordas.
+f0de6ee24d1b3fdc98fed1f9acaccf8925d02306dd9b245570757ff1f4c647ad  doze-e-meia-meeting.pcm
+
+Os controles “Tenho uma reunião às doze e trinta” e “Tenho uma reunião às
+quatorze horas e trinta minutos” usam o mesmo sintetizador e os mesmos parâmetros.
+a48ae3173a07d34b4d805f364c81c8b95063381bedfb7e6356fd7d79829b493c  doze-e-trinta-meeting.pcm
+04c8096cba1eada5f8514bf8be76743ed560e2cd74fc65e9f336adcbe19fb6e3  quatorze-e-trinta-meeting.pcm

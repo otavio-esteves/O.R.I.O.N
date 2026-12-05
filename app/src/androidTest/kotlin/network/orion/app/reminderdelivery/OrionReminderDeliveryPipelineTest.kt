@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
@@ -13,6 +14,7 @@ import java.util.concurrent.TimeUnit
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
@@ -28,6 +30,15 @@ import network.orion.app.reminders.OrionReminderUiGateway
 import network.orion.app.scheduling.OrionReconciliationCursors
 import network.orion.app.scheduling.OrionSchedulingCoordinator
 import network.orion.app.voice.OrionReminderDialogue
+import network.orion.app.voice.OrionSpokenReminder
+import network.orion.app.voice.OrionVoiceIngress
+import network.orion.app.voice.OrionVoiceTranscriptPreview
+import network.orion.app.voice.withRecordedSpeech
+import network.orion.core.ipc.IpcSchemaVersion
+import network.orion.core.ipc.OrionVoiceSource
+import network.orion.core.ipc.VoiceUtteranceRequest
+import network.orion.voice.ipc.OrionVoiceAdmission
+import network.orion.voice.ipc.OrionVoiceWire
 import network.orion.core.commands.reminders.CreateReminder
 import network.orion.core.commands.reminders.CreateReminderResult
 import network.orion.core.policy.reminders.OrionPolicyEvidence
@@ -49,6 +60,7 @@ import network.orion.data.reminders.OrionReminderStore
 import network.orion.skills.notifications.NotificationPostResult
 import org.junit.After
 import org.junit.Assert.*
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -146,6 +158,70 @@ class OrionReminderDeliveryPipelineTest {
         assertEquals(ReminderDeliveryOutcome.REJECTED, gateway.confirm(preview.copy(spokenText = "Outro assunto")))
         assertEquals(ReminderDeliveryOutcome.ENABLED, gateway.confirm(preview))
         return preview
+    }
+
+    @Test fun recordedFourThirtyMeetingPersistsInTheFalarSession() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val profile = InstrumentationRegistry.getArguments().getString("orion_voice_fixture")
+        assumeTrue(profile == "four_thirty_meeting")
+        zone = ZoneId.systemDefault()
+        val day = java.time.LocalDate.of(2026, 11, 7)
+        wall = day.atTime(10, 0).atZone(zone).toInstant()
+        val dialogue = OrionReminderDialogue()
+        val preview = OrionVoiceTranscriptPreview()
+        val review = MutableStateFlow<OrionSpokenReminder?>(null)
+        val ingress = OrionVoiceIngress(db, encryption, clock, barrier, { CoreReadiness.DEGRADED_SAFE }, { true },
+            { 60 }, { 0 }, { error("Unexpected task") }, transcriptPreview = preview)
+        fun say(text: String): String {
+            val session = UUID.randomUUID()
+            val output = MutableStateFlow<String?>(null)
+            preview.watch(session, output, review, dialogue)
+            val request = VoiceUtteranceRequest(IpcSchemaVersion(1), UUID.randomUUID(), session, text, true,
+                "pt-BR", wall, OrionVoiceSource.PUSH_TO_TALK, 0, UUID.randomUUID())
+            val decoded = checkNotNull(OrionVoiceWire.readRequest(OrionVoiceWire.request(request)))
+            assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(decoded))
+            preview.publish(decoded)
+            ingress.drain()
+            assertEquals(text, output.value)
+            return checkNotNull(ingress.responses(request.requestId).first().textDelta)
+        }
+        withRecordedSpeech(profile, shortTurn = true) { decode, _, _ ->
+            val heard = checkNotNull(decode("quatro-e-meia-meeting").first)
+            instrumentation.sendStatus(0, android.os.Bundle().apply { putString("synthetic_hypothesis", heard) })
+            var reply = say(heard)
+            if (reply.endsWith('?')) {
+                assertTrue(reply, "16:20" in reply && "16:30" in reply)
+                assertNull(review.value)
+                assertTrue(db.reminderSchedules().schedulingPage().isEmpty())
+                reply = say("Sim.")
+            }
+            assertTrue(reply, "16:20" in reply)
+        }
+        val reminder = checkNotNull(review.value)
+        assertEquals("Reunião às 16h30", reminder.title)
+        val due = day.atTime(16, 20).atZone(zone).toInstant()
+        assertEquals(due, reminder.civilTime?.toInstant())
+        val owner = OrionReminderAdmissionOwner(OrionProcessRole.MAIN, barrier,
+            { OrionPolicyEvidence.SATISFIED }, { OrionPolicyEvidence.SATISFIED })
+        val creationChannel = owner.openUiChannel().apply { onResumed(true); onWindowFocus(true) }
+        try {
+            val kernel = OrionReminderKernel(db, encryption, clock, barrier, owner, { CoreReadiness.DEGRADED_SAFE }, { true })
+            val creation = OrionReminderUiGateway(creationChannel, { kernel }, clock)
+            val id = UUID.randomUUID()
+            runBlocking {
+                val command = checkNotNull(reminder.prepare(creation, id, UUID.randomUUID()))
+                assertEquals(CreateReminderResult.QUEUED, creation.create(command))
+                val pending = creation.pending().single()
+                assertNull(db.reminders().find(id.toString()))
+                assertEquals(ReminderOperationOutcome.APPLIED, creation.confirm(pending.actionId, pending.version))
+                val saved = checkNotNull(db.reminders().find(id.toString()))
+                val delivery = (gateway.prepareSpoken(id, saved.version) as ReminderDeliveryPreparation.Ready).preview
+                assertEquals(due, delivery.scheduledAt)
+                assertEquals(ReminderDeliveryOutcome.ENABLED, gateway.confirm(delivery))
+            }
+        } finally {
+            creationChannel.close()
+        }
     }
 
     @Test fun confirmedMeetingAndErrandAreSpokenOnceAtTheirTime() = runBlocking {
