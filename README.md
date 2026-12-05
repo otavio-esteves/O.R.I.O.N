@@ -78,6 +78,16 @@ the reply and plays bundled Brazilian Portuguese audio for common responses.
 Other replies use an installed offline Portuguese Android voice when available.
 Task creation requires review and exact confirmation on the Tasks screen.
 
+To build the speech qualification variant with Brazilian Portuguese Parakeet, set
+`orionAmbientQualification=true`, `orionAmbientParakeetAar` to the pinned
+Sherpa-ONNX 2.0.3 Android AAR, and `orionAmbientParakeetWeights` to the local
+directory containing `encoder.int8.onnx`, `decoder.int8.onnx`, `joiner.int8.onnx`
+and `tokens.txt`. **Falar** and ambient listening both use these weights. The
+build verifies all four files. The voice session checks their hashes before
+installing or upgrading the model. The original multilingual archive remains
+available for comparison.
+[Pinned Brazilian Portuguese weights](https://huggingface.co/joaorura/parakeet-tdt-0.6b-v3-ptBR-sherpa-onnx-int8/tree/bf31b612b9ea9602c21b9faf0dec038ff2c9a3fc) · [Recognition measurements](docs/qualification/TranscricaoPTBR-20261204.md)
+
 The private MAIN gateway and versioned voice IPC follow the
 [F9 software entry decision](docs/adr/ADR-0007-f9-software-entry.md). The
 [voice validation record](docs/qualification/F9-SoftwareCloseout.md) describes
