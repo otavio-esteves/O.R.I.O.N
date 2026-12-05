@@ -23,14 +23,14 @@ internal class OrionSpeechEndpoint(private val neuralConfidence: ((ShortArray) -
             neuralOnsetFrames = if (voicedByModel) neuralOnsetFrames + 1 else 0
             if (!neuralSpeech && neuralOnsetFrames >= 4) {
                 neuralSpeech = true
-                val neuralStart = analyzed - neuralOnsetFrames * frame.size
-                if (firstSpeech < 0 || lastSpeechEnd + PADDING < neuralStart) firstSpeech = neuralStart
+                if (firstSpeech < 0) firstSpeech = analyzed - neuralOnsetFrames * frame.size
             }
-            if (neuralSpeech) {
-                if (voicedByModel) lastSpeechEnd = analyzed
+            if (neuralSpeech && voicedByModel) {
+                lastSpeechEnd = analyzed
+                energyOnsetFrames = 0
             } else {
-                // A valid, low Silero probability can still be a missed soft or short word.
-                // Until the model finds speech, accept a sustained, changing voiced envelope.
+                // Silero can miss quiet words at either end of the same utterance.
+                // Require sustained, changing voiced energy across the missed frames.
                 val voiced = hasVoiceEnergy(firstSpeech >= 0)
                 if (voiced) {
                     energyOnsetFrames++
@@ -48,11 +48,20 @@ internal class OrionSpeechEndpoint(private val neuralConfidence: ((ShortArray) -
         return false
     }
 
+    fun canFinishWithin(limit: Int): Boolean = firstSpeech >= 0 && lastSpeechEnd <= limit
+
+    /** The recorder may observe the final pause after the decoder's audio limit. */
+    fun finalUtterance(pcm: ShortArray, size: Int, limit: Int, manuallyFinished: Boolean): ShortArray? {
+        if (!canFinishWithin(limit) || (!manuallyFinished && analyzed - lastSpeechEnd < QUIET_SAMPLES)) return null
+        return utterance(pcm, minOf(size, limit))
+    }
+
     /** Includes consonant onset, quiet word endings and all pauses within the utterance. */
     fun utterance(pcm: ShortArray, size: Int): ShortArray? {
         if (firstSpeech < 0) return null
         val energy = OrionVoiceActivityDetection.speechRange(pcm, size)
-        if (!neuralSpeech && energy != null) return pcm.copyOfRange(energy.first, energy.last + 1)
+        // speechRange already includes padding. Extend it only where it would cut observed speech,
+        // including words detected by the energy fallback when Silero is unavailable or misses them.
         val start = if (energy == null || firstSpeech < energy.first)
             (firstSpeech - PADDING).coerceAtLeast(0) else energy.first
         val end = if (energy == null || lastSpeechEnd > energy.last + 1)
@@ -82,8 +91,18 @@ internal class OrionSpeechEndpoint(private val neuralConfidence: ((ShortArray) -
         recentLevels.fill(0.0)
     }
 
+    /** Select a decoder during the existing end-of-turn wait, using only captured speech. */
+    fun shortTurnForRecognition(finished: Boolean = false): Boolean? = when {
+        firstSpeech < 0 -> null
+        lastSpeechEnd - firstSpeech > OrionVoiceActivityDetection.sampleRate * 3 -> false
+        finished || analyzed - lastSpeechEnd >= OrionVoiceActivityDetection.sampleRate * 3 / 4 -> true
+        else -> null
+    }
+
     companion object {
         private const val QUIET_SAMPLES = 3 * OrionVoiceActivityDetection.sampleRate
+        const val finalPauseSamples = ((QUIET_SAMPLES + OrionSileroVad.frameSamples - 1) /
+            OrionSileroVad.frameSamples) * OrionSileroVad.frameSamples
         private const val PADDING = 2 * OrionVoiceActivityDetection.sampleRate / 5
     }
 }

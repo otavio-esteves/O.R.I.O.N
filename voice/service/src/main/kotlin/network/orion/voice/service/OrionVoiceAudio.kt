@@ -61,7 +61,10 @@ internal object OrionVoiceActivityDetection {
         var start = 0
         while (input.size - start > maxSamples) {
             val limit = start + maxSamples
-            val cut = (limit - sampleRate..limit step frameSamples).minBy { end ->
+            // Keep speech ahead of the endpoint's trailing padding in the final
+            // window. A silence-only sliver can invalidate the entire decode.
+            val latestCut = minOf(limit, input.size - sampleRate)
+            val cut = (limit - sampleRate..latestCut step frameSamples).minBy { end ->
                 var magnitude = 0
                 for (index in end - frameSamples until end) magnitude += abs(input[index].toInt())
                 magnitude
@@ -97,6 +100,10 @@ internal inline fun checkedMicrophoneSpeech(speech: ShortArray?, isClientSilence
     return speech
 }
 
+/** Keep a second of mono PCM16 in the native queue while the detector processes short reads. */
+internal fun recorderBufferBytes(platformMinimum: Int): Int =
+    maxOf(platformMinimum, OrionVoiceActivityDetection.sampleRate * Short.SIZE_BYTES)
+
 internal class OrionVoiceRecorder(private val context: Context) {
     @SuppressLint("MissingPermission")
     suspend fun capture(
@@ -104,6 +111,7 @@ internal class OrionVoiceRecorder(private val context: Context) {
         requireAuthority: () -> Unit,
         maxSamples: Int,
         visualMeter: (() -> OrionVisualVoiceMeter?)?,
+        onRecognitionProfile: ((Boolean) -> Unit)? = null,
         listening: () -> Unit,
     ): ShortArray? = withContext(Dispatchers.IO) {
         val rate = OrionVoiceActivityDetection.sampleRate
@@ -115,9 +123,9 @@ internal class OrionVoiceRecorder(private val context: Context) {
         if (minimum <= 0) throw IllegalStateException("Unsupported microphone format.")
         val recorder = AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
             .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(channels).setEncoding(encoding).build())
-            .setBufferSizeInBytes(maxOf(minimum, rate / 5)).build()
+            .setBufferSizeInBytes(recorderBufferBytes(minimum)).build()
         require(maxSamples in 1..OrionVoiceActivityDetection.maxInteractiveSamples)
-        val raw = ShortArray(maxSamples)
+        val raw = ShortArray(maxSamples + OrionSpeechEndpoint.finalPauseSamples)
         var vad: OrionSileroVad? = null
         var endpoint: OrionSpeechEndpoint? = null
         try {
@@ -132,27 +140,39 @@ internal class OrionVoiceRecorder(private val context: Context) {
             check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
             listening()
             var count = 0
-            withTimeoutOrNull(maxSamples * 1_000L / rate + 500) {
+            var profilePending = onRecognitionProfile != null
+            withTimeoutOrNull(raw.size * 1_000L / rate + 500) {
                 while (!finished() && count < raw.size) {
                     currentCoroutineContext().ensureActive()
                     val read = recorder.read(raw, count, minOf(raw.size - count, rate / 50), AudioRecord.READ_NON_BLOCKING)
                     check(read >= 0)
                     if (read > 0 && !finished()) visualMeter?.invoke()?.sample(raw, count, read)
                     count += read
-                    if (read > 0 && detector.observe(raw, count)) break
+                    if (read > 0) {
+                        val complete = detector.observe(raw, count)
+                        if (profilePending) detector.shortTurnForRecognition()?.let { short ->
+                            onRecognitionProfile?.invoke(short)
+                            profilePending = false
+                        }
+                        if (complete || (count >= maxSamples && !detector.canFinishWithin(maxSamples))) break
+                    }
                     if (read == 0) delay(10)
                 }
             }
             if (finished() && count < raw.size) {
                 requireAuthority()
-                val pending = minOf(raw.size - count, 2 * OrionVoiceActivityDetection.frameSamples)
+                val pending = minOf(raw.size - count, recorder.bufferSizeInFrames)
                 val read = recorder.read(raw, count, pending, AudioRecord.READ_NON_BLOCKING)
                 if (read > 0) {
                     count += read
                     detector.observe(raw, count)
                 }
             }
-            checkedMicrophoneSpeech(detector.utterance(raw, count)) { recorder.activeRecordingConfiguration?.isClientSilenced }
+            if (profilePending) detector.shortTurnForRecognition(finished = true)?.let { short ->
+                onRecognitionProfile?.invoke(short)
+            }
+            val speech = detector.finalUtterance(raw, count, maxSamples, manuallyFinished = finished())
+            checkedMicrophoneSpeech(speech) { recorder.activeRecordingConfiguration?.isClientSilenced }
         } finally {
             try {
                 if (recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) recorder.stop()

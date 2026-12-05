@@ -9,6 +9,8 @@ import org.gradle.api.file.FileSystemOperations
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.file.RelativePath
 import org.gradle.api.tasks.InputFile
+import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.Optional
 import org.gradle.api.tasks.OutputDirectory
 import org.gradle.api.tasks.PathSensitive
 import org.gradle.api.tasks.PathSensitivity
@@ -89,8 +91,13 @@ val ambientParakeetWeights = providers.gradleProperty("orionAmbientParakeetWeigh
 check(ambientParakeetWeights == null || ambientParakeetAar != null)
 val bundledAmbientParakeet = ambientParakeetWeights?.let { weights ->
     tasks.register<PrepareOrionAmbientParakeet>("prepareOrionAmbientParakeet") {
-        archive.set(weights)
-        notice.set(layout.projectDirectory.file("licenses/parakeet-v3-NOTICE.txt"))
+        if (weights.isDirectory) {
+            portugueseWeights.set(weights)
+            notice.set(layout.projectDirectory.file("licenses/parakeet-pt-br-NOTICE.txt"))
+        } else {
+            archive.set(weights)
+            notice.set(layout.projectDirectory.file("licenses/parakeet-v3-NOTICE.txt"))
+        }
     }
 }
 val neuralVoiceModel = providers.gradleProperty("orionNeuralVoiceModel").orNull?.let { file(it) }
@@ -178,11 +185,30 @@ abstract class PrepareOrionAmbientParakeet @Inject constructor(
     private val archives: ArchiveOperations,
     private val files: FileSystemOperations,
 ) : DefaultTask() {
-    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val archive: RegularFileProperty
+    @get:Optional @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val archive: RegularFileProperty
+    @get:Optional @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val portugueseWeights: DirectoryProperty
     @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val notice: RegularFileProperty
     @get:OutputDirectory abstract val assets: DirectoryProperty
 
     @TaskAction fun prepare() {
+        if (portugueseWeights.isPresent) {
+            val directory = portugueseWeights.get().asFile
+            val pins = mapOf(
+                "encoder.int8.onnx" to "260aff7bf778b016b42385e186d88a57224bd6958001993dbb6070a9a75b6690",
+                "decoder.int8.onnx" to "6b77e877b1dc29ebead07c0f461a7385d1ac5f8eff5be6422fdddb390d4a9967",
+                "joiner.int8.onnx" to "eb365a33945103cb787aa849b344cbf2abc093b43211e3b969ff97be3fdfc0e4",
+                "tokens.txt" to "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
+            )
+            for ((name, hash) in pins) {
+                check(OrionVoiceAssetDigest.sha256(directory.resolve(name)) == hash) { "Unexpected pt-BR $name SHA-256." }
+            }
+            files.sync {
+                into(assets)
+                from(directory) { include(pins.keys); into("orion_voice/parakeet-pt-br") }
+                from(notice) { into("orion_voice/parakeet-pt-br") }
+            }
+            return
+        }
         val input = archive.get().asFile
         check(OrionVoiceAssetDigest.sha256(input) == "1495e91b59d7fc53ddca91f3431758ec99f8fa253fdb0e1e851be0f72b14b0f9") {
             "Unexpected Parakeet v3 weights SHA-256."

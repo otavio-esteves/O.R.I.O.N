@@ -13,6 +13,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
@@ -166,14 +167,16 @@ internal class OrionVoiceCapture(
         var reservation: Closeable? = null
         var recognizer: OrionLocalRecognition? = null
         val preferParakeet = optionalRecognition { OrionParakeet.available(context) } == true
+        val shortTurn = if (preferParakeet) CompletableDeferred<Boolean>() else null
         val prepare = async(Dispatchers.IO, start = CoroutineStart.LAZY) {
             recognizer = optionalRecognition {
                 if (!preferParakeet || !OrionParakeet.hasHeadroom(context)) return@optionalRecognition null
                 val model = OrionParakeet.verified(context) ?: return@optionalRecognition null
+                val nameProfile = shortTurn?.await() == true
                 reservation = acquireVoiceWork()
                 if (reservation == null || !OrionParakeet.hasHeadroom(context)) return@optionalRecognition null
                 currentCoroutineContext().ensureActive()
-                duringNativeWork { OrionParakeet.open(model) }
+                duringNativeWork { OrionParakeet.open(model, shortTurn = nameProfile) }
             }
         }
         try {
@@ -184,7 +187,8 @@ internal class OrionVoiceCapture(
                 return@coroutineScope null
             }
             val pcm = try {
-                OrionVoiceRecorder(context).capture(finishRequested::get, ::requireCaptureAuthority, maxSamples, visualMeter) {
+                OrionVoiceRecorder(context).capture(finishRequested::get, ::requireCaptureAuthority, maxSamples,
+                    visualMeter, shortTurn?.let { decision -> { short -> decision.complete(short) } }) {
                     if (preferParakeet) prepare.start()
                     scope.launch { if (job?.isActive == true) report(OrionVoiceSessionState.LISTENING) }
                 }
@@ -211,12 +215,19 @@ internal class OrionVoiceCapture(
                 requireCaptureAuthority()
                 var failure = OrionVoiceSessionState.NO_SPEECH
                 val text = withContext(Dispatchers.IO) {
+                    var firstReading: String? = null
                     val preferred = recognizer
                     if (preferred != null) {
-                        val text = optionalRecognition { duringNativeWork { preferred.transcribe(pcm) } }
+                        val text = try {
+                            optionalRecognition { duringNativeWork { preferred.transcribe(pcm) } }
+                        } catch (_: OrionUncertainClock) {
+                            // Two readings disagree on the clock. End the turn without submitting a guess.
+                            return@withContext null
+                        }
                         if (!text.isNullOrBlank()) {
                             Log.i("orion_voice_capture", "STT_PARAKEET")
-                            return@withContext text
+                            if (!needsPresenceReading(text, pcm.size) || shortTurn?.await() == true) return@withContext text
+                            firstReading = text
                         }
                         recognizer = null
                         preferred.close()
@@ -225,6 +236,13 @@ internal class OrionVoiceCapture(
                     if (reservation == null) {
                         failure = OrionVoiceSessionState.RESOURCE_BUSY
                         return@withContext null
+                    }
+                    if (firstReading != null) return@withContext rereadPresence(firstReading) {
+                        if (!OrionParakeet.hasHeadroom(context)) return@rereadPresence null
+                        val model = OrionParakeet.verified(context) ?: return@rereadPresence null
+                        duringNativeWork { OrionParakeet.open(model, shortTurn = true) }?.use { reader ->
+                            duringNativeWork { reader.transcribe(pcm, withNameVocabulary = true) }
+                        }
                     }
                     OrionVoiceModel.upgradeBundled(context)
                     val model = OrionVoiceModel.verified(context)
