@@ -110,6 +110,14 @@ class OrionChatController(private val scope: CoroutineScope, private val tasks: 
         launchOperation { dispatch(route, input) }
         return OrionChatAdmission.Accepted
     }
+    fun submitLocal(userText: String, response: suspend () -> String): Boolean {
+        if (closed || state.value.busy || OrionChatInputPolicy.validate(userText) != null) return false
+        retryInput = null
+        append(true, userText)
+        launchOperation { append(false, response()) }
+        return true
+    }
+
     fun showLocalReply(userText: String, reply: String): Boolean {
         if (closed || state.value.busy || OrionChatInputPolicy.validate(userText) != null ||
             OrionChatInputPolicy.validate(reply) != null) return false
@@ -196,7 +204,10 @@ class OrionChatController(private val scope: CoroutineScope, private val tasks: 
                 val t = route.intent.arguments
                 submit(CreateTask(t.taskId, t.title, t.idempotencyKey, t.correlationId)); reload()
             }
-            is OrionIntentRoute.CognitiveCandidate -> infer(input)
+            is OrionIntentRoute.CognitiveCandidate -> {
+                val statusReply = OrionActionStatusQuestion.reply(input.text)
+                if (statusReply == null) infer(input) else append(false, statusReply)
+            }
             else -> status(notice = "Não foi possível interpretar a mensagem.")
         }
     }

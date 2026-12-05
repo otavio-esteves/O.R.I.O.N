@@ -56,6 +56,11 @@ object OrionStructuredResponse {
         require(raw.length <= MAX_OUTPUT_BYTES && raw.toByteArray(Charsets.UTF_8).size <= MAX_OUTPUT_BYTES)
         val text = Reader(quote(raw.trim())).string()
         require(text.isNotBlank() && !text.removeSurrounding("\"").equals(request.trim(), ignoreCase = true))
+        explicitCalculationQuestion(request)?.let { question ->
+            val reply = text.removeSurrounding("\"").trimEnd('.', '?', '!').trimEnd()
+            require(!reply.equals(request.trim().trimEnd('.', '?', '!').trimEnd(), ignoreCase = true) &&
+                explicitCalculationQuestion(reply) != question)
+        }
         OrionChatResponse.Message(text)
     } catch (_: IllegalArgumentException) { null } catch (_: IllegalStateException) { null }
 

@@ -126,6 +126,29 @@ class OrionIntentRouterTest {
         assertEquals(CreateTaskRejection.TITLE_TOO_LARGE, oversized.taskRejection)
     }
 
+    @Test fun anExplicitNaturalTaskRequestInFinalSpeechUsesTheExistingTaskContract() {
+        val phrases = listOf("Orion, adiciona comprar pão à minha lista de tarefas.",
+            "Coloca comprar pão na minha lista de tarefas!", "Órion crie uma tarefa para comprar pão",
+            "Você pode adicionar comprar pão à minha lista de tarefas?")
+        for (phrase in phrases) {
+            val route = router.route(input(phrase, OrionRoutingSource.VOICE_FINAL)) as OrionIntentRoute.TaskCreation
+            assertEquals(phrase, "comprar pão", route.intent.arguments.title)
+            assertEquals(inputId, route.intent.arguments.idempotencyKey)
+            assertEquals(correlation, route.intent.arguments.correlationId)
+            assertTrue(router.route(input(phrase, OrionRoutingSource.VOICE_FINAL, final = false)) is OrionIntentRoute.AwaitingFinalInput)
+            assertTrue(router.route(input(phrase, OrionRoutingSource.EXTERNAL_CONTENT)) is OrionIntentRoute.Rejected)
+        }
+        for (phrase in listOf("Não adiciona comprar pão à minha lista de tarefas.", "Preciso comprar pão.",
+            "Será que coloca comprar pão na minha lista de tarefas?", "Ela disse: crie uma tarefa para comprar pão.",
+            "Você criou uma tarefa?", "Você pode dizer se criou uma tarefa para comprar pão?",
+            "Você pode adicionar comprar pão? à minha lista de tarefas?")) {
+            assertTrue(phrase, router.route(input(phrase, OrionRoutingSource.VOICE_FINAL)) is OrionIntentRoute.CognitiveCandidate)
+        }
+        val tooLong = "Crie uma tarefa para " + "á".repeat(513)
+        assertEquals(CreateTaskRejection.TITLE_TOO_LARGE,
+            (router.route(input(tooLong, OrionRoutingSource.VOICE_FINAL)) as OrionIntentRoute.Rejected).taskRejection)
+    }
+
     @Test fun unmatchedTextIsOnlyACognitiveCandidate() {
         for (text in listOf("como organizar minha semana?", "apagar tudo", "listar tarefas e executar outro pedido")) {
             val route = router.route(input(text)) as OrionIntentRoute.CognitiveCandidate
