@@ -8,7 +8,8 @@ import network.orion.core.model.Sensitivity
 enum class TimerStatus { ACTIVE, CANCELLED }
 
 /** Durable one-shot duration; a monotonic reference is meaningful only in its original boot. */
-@Entity(tableName = "orion_timers", indices = [Index(value = ["status", "updatedAt"])])
+@Entity(tableName = "orion_timers", indices = [Index(value = ["status", "updatedAt"]),
+    Index(value = ["createdAt", "timerId"], orders = [Index.Order.DESC, Index.Order.ASC])])
 data class TimerEntity(
     @PrimaryKey val timerId: String,
     val contentEnvelope: ByteArray,

@@ -44,14 +44,14 @@ class OrionReminderQueryTest {
         val before = count(db, "orion_domain_event_outbox")
         val first = query.get(GetReminders(limit = 2))
         assertTrue(first.items.all { it.createdAt == Instant.ofEpochMilli(db.reminders().find(it.reminderId.toString())!!.createdAt) })
-        assertEquals(ids.take(2), first.items.map { it.reminderId }); assertEquals(ids[1], first.next)
+        assertEquals(ids.take(2), first.items.map { it.reminderId }); assertEquals(ids[1], first.next?.id)
         val second = query.get(GetReminders(first.next, 2))
         assertEquals(ids.drop(2).take(2), second.items.map { it.reminderId })
         val last = query.get(GetReminders(second.next, 2))
         assertEquals(listOf(ids.last()), last.items.map { it.reminderId }); assertNull(last.next)
         assertTrue(first.items.all { it.title == "Revisar relatório" && it.contentState == ReminderContentState.READABLE })
         assertEquals(before, count(db, "orion_domain_event_outbox")); assertEquals(0, count(db, "orion_action_requests"))
-        assertTrue(db.reminders().page(null, 100).all { it.version == 0L })
+        assertTrue(db.reminders().page(Long.MAX_VALUE, null, 100).all { it.version == 0L })
     }
     @Test fun legacyAndNonCanonicalAndCorruptContentNeverFallsBackToPlaintext() = fixture { db, store, query ->
         val legacy = UUID.randomUUID()

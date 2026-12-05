@@ -23,6 +23,31 @@ import org.junit.Test
 class OrionMemoryScreenTest {
     @get:Rule val compose=createAndroidComposeRule<MainActivity>()
     private val declared = OrionMemoryProvenance(OrionMemoryOrigin.USER_DECLARED, 1.0, true, Sensitivity.PERSONAL)
+
+    @Test fun searchIsVisibleBeforeALongQueueOfPendingMemoryReviews() {
+        val requests = List(80) { MemoryConfirmation(UUID.randomUUID(), 1L, MemoryOperation.CREATE, "Preferência $it") }
+        val gateway = object : MemoryGateway {
+            override suspend fun processPending() = 0
+            override suspend fun pending() = requests
+            override suspend fun list(request: GetMemories) = MemoryPage(emptyList(), null)
+            override suspend fun search(request: SearchMemories): MemorySearchPage? = null
+            override suspend fun find(id: UUID): MemorySummary? = null
+            override suspend fun claims(request: GetMemoryClaims) = emptyList<MemoryClaimSummary>()
+            override suspend fun archives() = emptyList<ConversationArchive>()
+            override suspend fun archived(request: GetArchivedConversation): network.orion.core.model.OrionConversationTranscript? = null
+            override suspend fun create(command: CreateMemory): CreateMemoryResult = error("Unexpected write")
+            override suspend fun change(command: MemoryStatusCommand): MemoryStatusResult = error("Unexpected write")
+            override suspend fun confirm(actionId: UUID, displayedVersion: Long): MemoryOperationOutcome = error("Unexpected write")
+            override suspend fun dismiss(actionId: UUID, displayedVersion: Long): MemoryOperationOutcome = error("Unexpected write")
+        }
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent { MaterialTheme { MemoriesScreen(gateway, archiveTools = true) } }
+        }
+        compose.waitUntil(10_000) { compose.onAllNodesWithText("Aguardando sua confirmação").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Buscar memórias").assertIsDisplayed().performTextInput("café")
+        compose.onNodeWithText("Buscar").assertIsDisplayed().assertIsEnabled()
+    }
+
     @Test fun nativeMemoryFlowRequiresSeparateExactHumanConfirmationBeforeCreateAndForget() {
         val confirms=AtomicInteger()
         var row:MemorySummary?=null

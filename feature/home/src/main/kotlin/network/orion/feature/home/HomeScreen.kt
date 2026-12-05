@@ -66,6 +66,7 @@ fun HomeScreen(
     microphoneStatus: String = "Microfone desligado",
     historyCount: Int? = history?.size,
     modifier: Modifier = Modifier,
+    onReviewAmbientReminder: (() -> Unit)? = null,
 ) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     var drag by remember { mutableStateOf<Float?>(null) }
@@ -140,26 +141,25 @@ fun HomeScreen(
             Modifier.fillMaxSize()
                 .padding(bottom = peek)
                 .then(if (expanded) Modifier.clearAndSetSemantics {} else Modifier)
-                .then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier)
         ) {
-            Row(
-                Modifier.widthIn(max = 530.dp)
-                    .fillMaxWidth()
-                    .align(Alignment.CenterHorizontally)
-                    .padding(
-                        start = 24.dp,
-                        end = 24.dp,
-                        top = if (short) 9.dp else 19.dp,
-                        bottom = 8.dp,
-                    ),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
+            Column(
+                Modifier.weight(1f).fillMaxWidth()
+                    .then(if (compact) Modifier.verticalScroll(rememberScrollState()) else Modifier)
             ) {
-                OrionWordmark()
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    Modifier.widthIn(max = 530.dp)
+                        .fillMaxWidth()
+                        .align(Alignment.CenterHorizontally)
+                        .padding(
+                            start = 24.dp,
+                            end = 24.dp,
+                            top = if (short) 9.dp else 19.dp,
+                            bottom = 8.dp,
+                        ),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    OrionWordmark()
                     if ("Ajustes" in shortcuts)
                         OrionPrototypeButton(
                             "Configurações",
@@ -169,42 +169,40 @@ fun HomeScreen(
                             bare = true,
                             enabled = !expanded,
                         )
-                    OrionPrototypeButton(
-                        "Arquivo",
-                        { onOpen("Arquivo") },
-                        OrionGlyph.LIBRARY,
-                        enabled = !expanded,
+                }
+                OrionPresence(
+                    modifier =
+                        Modifier.widthIn(max = 600.dp)
+                            .fillMaxWidth()
+                            .align(Alignment.CenterHorizontally)
+                            .then(if (compact) Modifier.height(125.dp) else Modifier.weight(1f))
+                            .testTag("orion_globe"),
+                    posture = OrionPresencePosture.IDLE,
+                    paused = expanded || dragging || scrimVisible,
+                )
+                Column(
+                    Modifier.widthIn(max = 530.dp)
+                        .fillMaxWidth()
+                        .align(Alignment.CenterHorizontally)
+                        .padding(start = 25.dp, end = 25.dp, top = 12.dp)
+                ) {
+                    OrionStatus(microphoneStatus, false)
+                    if (onReviewAmbientReminder != null) {
+                        OrionPrototypeButton("Revisar lembrete da escuta", onReviewAmbientReminder,
+                            OrionGlyph.CLOCK, enabled = !expanded)
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    val size =
+                        if (viewportWidth >= 820f) 64f else (viewportWidth * .115f).coerceIn(43f, 63f)
+                    Text(
+                        "Estou aqui.",
+                        style = OrionTextStyle(size, 570, size * 1.07f, -size * .047f),
+                        color = colors.onBackground,
+                        modifier = Modifier.orionLineBox(size * 1.07f).semantics { heading() },
                     )
                 }
             }
-            OrionPresence(
-                modifier =
-                    Modifier.widthIn(max = 600.dp)
-                        .fillMaxWidth()
-                        .align(Alignment.CenterHorizontally)
-                        .then(if (compact) Modifier.height(125.dp) else Modifier.weight(1f))
-                        .testTag("orion_globe"),
-                posture = OrionPresencePosture.IDLE,
-                paused = expanded || dragging || scrimVisible,
-            )
-            Column(
-                Modifier.widthIn(max = 530.dp)
-                    .fillMaxWidth()
-                    .align(Alignment.CenterHorizontally)
-                    .padding(start = 25.dp, end = 25.dp, top = 12.dp)
-            ) {
-                OrionStatus(microphoneStatus, false)
-                Spacer(Modifier.height(10.dp))
-                val size =
-                    if (viewportWidth >= 820f) 64f else (viewportWidth * .115f).coerceIn(43f, 63f)
-                Text(
-                    "Estou aqui.",
-                    style = OrionTextStyle(size, 570, size * 1.07f, -size * .047f),
-                    color = colors.onBackground,
-                    modifier = Modifier.orionLineBox(size * 1.07f).semantics { heading() },
-                )
-            }
-            Row(
+            FlowRow(
                 Modifier.widthIn(max = 530.dp)
                     .fillMaxWidth()
                     .align(Alignment.CenterHorizontally)
@@ -214,7 +212,8 @@ fun HomeScreen(
                         top = if (short) 15.dp else 23.dp,
                         bottom = 20.dp,
                     ),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 if ("Voz" in shortcuts)
                     OrionPrototypeButton(
@@ -224,6 +223,7 @@ fun HomeScreen(
                         Modifier.weight(1f),
                         primary = true,
                         action = true,
+                        compactInsets = true,
                         enabled = !expanded,
                     )
                 if ("Chat" in shortcuts)
@@ -233,8 +233,18 @@ fun HomeScreen(
                         OrionGlyph.PEN,
                         Modifier.weight(1f),
                         action = true,
+                        compactInsets = true,
                         enabled = !expanded,
                     )
+                OrionPrototypeButton(
+                    "Arquivo",
+                    { onOpen("Arquivo") },
+                    OrionGlyph.LIBRARY,
+                    Modifier.weight(1f),
+                    action = true,
+                    compactInsets = true,
+                    enabled = !expanded,
+                )
             }
         }
         if (scrimVisible) {
@@ -336,9 +346,7 @@ fun HomeScreen(
                     contentPadding = PaddingValues(start = 15.dp, end = 15.dp, bottom = 8.dp),
                 ) {
                     when {
-                        history == null && expanded ->
-                            item { EmptyHistory("Histórico indisponível no momento.") }
-                        history.isNullOrEmpty() && expanded ->
+                        history?.isEmpty() == true && expanded ->
                             item { EmptyHistory("Seus pedidos e conversas aparecem aqui.") }
                         !history.isNullOrEmpty() ->
                             items(

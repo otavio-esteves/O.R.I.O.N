@@ -1,0 +1,160 @@
+package network.orion.app.reminderdelivery
+
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.UUID
+import network.orion.app.voice.OrionAmbientCommitment
+import network.orion.core.actions.ActionConfirmationBinding
+import network.orion.core.actions.ActionStatus
+import network.orion.core.actions.IdempotencyKeyPolicy
+import network.orion.core.actions.NormalizedActionRequest
+import network.orion.core.commands.reminders.CreateReminder
+import network.orion.core.commands.reminders.CreateReminderPreparation
+import network.orion.core.commands.reminders.OrionCreateReminderPreparer
+import network.orion.core.health.CoreReadiness
+import network.orion.core.ingress.*
+import network.orion.core.model.Sensitivity
+import network.orion.core.security.OrionFieldEncryption
+import network.orion.core.skills.metadata.reminders.OrionMeetingReminderDescriptor
+import network.orion.core.skills.metadata.reminders.OrionWorkdayReminderDescriptor
+import network.orion.core.time.OrionClock
+import network.orion.data.actions.*
+import network.orion.data.database.*
+import network.orion.data.reminders.OrionReminderStore
+import network.orion.data.reminders.ReminderWriteResult
+import network.orion.data.repository.*
+
+/** Canonical one-shot authorizations from an active personal dialogue. */
+internal class OrionForegroundNotice(val eventAt: Instant, val zone: ZoneId, val minutes: Int, val kind: OrionAmbientCommitment.Kind) {
+    val meeting = kind == OrionAmbientCommitment.Kind.MEETING
+    val descriptor get() = if (meeting) OrionMeetingReminderDescriptor.value else OrionWorkdayReminderDescriptor.value
+    val expiresAt: Instant get() = if (minutes == 0) eventAt.plusSeconds(300) else eventAt
+    val commandType get() = if (meeting) "SchedulePersonalMeeting" else "ScheduleWorkdayErrand"
+    init {
+        require(meeting || kind in OrionAmbientCommitment.workdayKinds)
+        require(minutes in 10..15 || meeting && minutes == 0)
+        require(eventAt.nano == 0 && eventAt.atZone(zone).second == 0)
+    }
+    val due: Instant get() = eventAt.minusSeconds(60L * minutes)
+    val id: UUID get() = UUID.nameUUIDFromBytes("orion_workday_${kind.name}|$eventAt|${zone.id}".toByteArray())
+    val fields: String get() = "${eventAt.toEpochMilli()}|${zone.id}|$minutes|${kind.name}"
+    private val eventTime get() = DateTimeFormatter.ofPattern("HH:mm").withZone(zone).format(eventAt)
+    val title get() = if (meeting) "Reunião às $eventTime" else kind.label
+
+    fun message(now: Instant): String {
+        val date = due.atZone(zone).toLocalDate()
+        val today = now.atZone(zone).toLocalDate()
+        val day = when (date) {
+            today -> "hoje"
+            today.plusDays(1) -> "amanhã"
+            else -> "no dia " + DateTimeFormatter.ofPattern("dd/MM").format(date)
+        }
+        val hour = DateTimeFormatter.ofPattern("HH:mm").withZone(zone).format(due)
+        return if (meeting) "Vou te lembrar $day às $hour da reunião das $eventTime."
+            else "Vou te lembrar $day às $hour ${kind.spokenArticle}."
+    }
+    val speech: String get() = if (meeting) "Você tem uma reunião às $eventTime."
+        else "Está quase na hora de sair do trabalho. Lembre ${kind.spokenArticle}."
+    fun normalized(): NormalizedActionRequest {
+        return NormalizedActionRequest(id, descriptor.name, fields, "reminder/$id", descriptor.authorizationLevel,
+            descriptor.argumentSchemaVersion, descriptor.sideEffectClass, descriptor.recoveryStrategy, descriptor.idempotencyMode,
+            if (meeting) OrionMeetingReminderDescriptor.POLICY_VERSION else OrionWorkdayReminderDescriptor.POLICY_VERSION)
+    }
+
+    companion object {
+        /** Old foreground notices encrypted just the title. Rebuild the expected label from the bound action. */
+        fun legacyTitle(row: ReminderEntity, actions: OrionActionStore): String? {
+            if (row.deliveryActionId != row.reminderId || row.sensitivity != Sensitivity.SENSITIVE) return null
+            val id = UUID.fromString(row.reminderId)
+            val action = (actions.read(id) as? ActionReadResult.Ready)?.action ?: return null
+            if (action.requiresConfirmation || action.confirmation == null ||
+                action.request.skill !in setOf(OrionMeetingReminderDescriptor.NAME, OrionWorkdayReminderDescriptor.NAME)) return null
+            val notice = read(action.request.canonicalNormalizedArguments) ?: return null
+            return notice.title.takeIf { notice.id == id && notice.due.toEpochMilli() == row.scheduledAt &&
+                notice.zone.id == row.zoneId && action.request == notice.normalized() }
+        }
+
+        fun read(value: String): OrionForegroundNotice? = try {
+            val fields = value.split('|')
+            if (fields.size == 4) OrionForegroundNotice(Instant.ofEpochMilli(fields[0].toLong()), ZoneId.of(fields[1]),
+                fields[2].toInt(), OrionAmbientCommitment.Kind.valueOf(fields[3])).takeIf { it.fields == value } else null
+        } catch (_: IllegalArgumentException) { null } catch (_: java.time.DateTimeException) { null }
+    }
+}
+
+internal class OrionForegroundReminder(
+    private val db: OrionDatabase, encryption: OrionFieldEncryption, private val clock: OrionClock,
+    barrier: StartupBarrier, readiness: () -> CoreReadiness, storageAvailable: () -> Boolean,
+    private val admissionAllowed: () -> Boolean, private val deliveryAvailable: () -> Boolean,
+    private val handoffs: OrionReminderAuthorizationHandoffs,
+) {
+    private val actions = OrionActionStore(db, encryption, clock)
+    private val reminders = OrionReminderStore(db, encryption, clock)
+    private val binding = ActionConfirmationBinding(clock)
+    private fun keys(notice: OrionForegroundNotice) = IdempotencyKeyPolicy("MAIN_DIALOGUE", notice.descriptor.name, Duration.ofDays(90), 1,
+        OrionActionStore.IDEMPOTENCY_UNIQUE_CONSTRAINT)
+    private val store = OrionDurableIngressStore(db, encryption, clock, barrier, LocalIngressConsumer { payload ->
+        val bytes = payload.copyContent() ?: return@LocalIngressConsumer LocalIngressDisposition.REJECTED
+        val notice = try { OrionForegroundNotice.read(bytes.toString(Charsets.UTF_8)) } finally { bytes.fill(0) }
+        if (notice == null || payload.source != SOURCE || payload.commandType != notice.commandType || payload.schemaVersion != 1 ||
+            notice.id != payload.ingressId || notice.id != payload.idempotencyKey || !deliveryAvailable() ||
+            !eligible(notice) || db.events().count() >= 9998) return@LocalIngressConsumer LocalIngressDisposition.REJECTED
+        val id = notice.id
+        val request = notice.normalized()
+        val registered = actions.register(request, keys(notice), id.toString(), id, Sensitivity.SENSITIVE, requiresConfirmation = false)
+        check(registered.outcome == ActionStoreOutcome.REGISTERED && registered.actionId == id)
+        val receipt = binding.recordConfirmation(request, notice.expiresAt)
+        check(actions.confirm(id, 0, receipt, request.policyVersion).outcome == ActionStoreOutcome.APPLIED)
+        val create = OrionCreateReminderPreparer.prepare(CreateReminder(id, notice.title, notice.due, notice.zone, id, id))
+        check(create is CreateReminderPreparation.Ready)
+        val content = create.reminder.canonicalNormalizedArguments.toByteArray(Charsets.UTF_8)
+        try {
+            check(reminders.create(id, content, Sensitivity.SENSITIVE, notice.due, notice.zone, id) is ReminderWriteResult.Stored)
+        } finally { content.fill(0) }
+        check(db.reminderSchedules().bindForegroundDelivery(id.toString(), clock.wallNow().toEpochMilli()) == ActionMutation.APPLIED)
+        check(handoffs.remember(id, id, id))
+        LocalIngressDisposition.CONSUMED
+    }, SCOPE)
+    val ingress = DurableIngressCoordinator(store, barrier, readiness, storageAvailable)
+
+    private fun eligible(notice: OrionForegroundNotice): Boolean {
+        val now = clock.wallNow()
+        return notice.due > now && notice.eventAt <= now.plus(Duration.ofDays(8))
+    }
+
+    fun submit(commitment: OrionAmbientCommitment): String {
+        val minutes = commitment.interactiveLeadMinutes ?: return UNAVAILABLE
+        val meeting = commitment.kind == OrionAmbientCommitment.Kind.MEETING && commitment.title == commitment.kind.label
+        if ((!commitment.workdayErrand && !meeting) || minutes !in 10..15 || !admissionAllowed()) return UNAVAILABLE
+        val lead = if (meeting && commitment.startsAt.minusSeconds(minutes * 60L) <= clock.wallNow()) 0 else minutes
+        val notice = OrionForegroundNotice(commitment.startsAt, commitment.zone, lead, commitment.kind)
+        if (!eligible(notice)) return UNAVAILABLE
+        val bytes = notice.fields.toByteArray()
+        val outcome = try {
+            ingress.submit(DurableIngressRequest(notice.id, SCOPE, notice.id, SOURCE, notice.commandType, 1, Sensitivity.SENSITIVE,
+                false, null, bytes, 90000, keys(notice).retention.toMillis(), correlationId = notice.id))
+        } finally { bytes.fill(0) }
+        when (outcome) {
+            DurableIngressOutcome.IDEMPOTENCY_CONFLICT, DurableIngressOutcome.INGRESS_ID_CONFLICT ->
+                return "Já existe um aviso para esse horário. Confira o horário em Lembretes."
+            DurableIngressOutcome.QUEUED, DurableIngressOutcome.DEDUP -> Unit
+            else -> return UNAVAILABLE
+        }
+        ingress.drain(25)
+        handoffs.flush()
+        val id = notice.id.toString()
+        val row = db.reminders().find(id)
+        if (row?.status == ReminderStatus.PENDING && row.deliveryActionId == id && row.scheduledAt == notice.due.toEpochMilli() &&
+            db.actions().find(id)?.status == ActionStatus.CONFIRMED) return notice.message(clock.wallNow())
+        return if (db.ingress().find(id)?.status == DurableIngressStatus.QUEUED) "Pedido recebido. O lembrete aguarda processamento."
+            else UNAVAILABLE
+    }
+
+    companion object {
+        const val UNAVAILABLE = "Não consegui programar o aviso. Confira a disponibilidade dos alertas em Lembretes."
+        private const val SCOPE = "orion_workday_reminder_v1"
+        private const val SOURCE = "FOREGROUND_DIALOGUE"
+    }
+}

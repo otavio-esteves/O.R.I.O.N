@@ -45,6 +45,14 @@ void use_private_logging() {
     std::call_once(whisper_logging, [] { whisper_log_set(discard_log, nullptr); });
 }
 
+// The pinned decoder stops at the zero-based max_tokens step even without an end-of-text token.
+bool hit_token_limit(whisper_context *context, int limit) {
+    const int last = whisper_full_n_segments(context) - 1;
+    if (last < 0) return false;
+    const int count = whisper_full_n_tokens(context, last);
+    return count > limit && whisper_full_get_token_id(context, last, count - 1) != whisper_token_eot(context);
+}
+
 struct ModelBytes {
     const jbyte *bytes;
     size_t remaining;
@@ -149,7 +157,8 @@ Java_network_orion_voice_service_OrionWhisper_transcribe(
         parameters.n_threads = ambient_small ? 4 : 2;
         // Whisper Small needs less encoder work when the context follows the captured audio.
         // One encoder position covers 320 PCM samples.
-        parameters.audio_ctx = small_model ? std::max(320, static_cast<int>(length / 320) + 120) : 768;
+        const int greedy_audio_ctx = small_model ? std::max(320, static_cast<int>(length / 320) + 120) : 768;
+        parameters.audio_ctx = greedy_audio_ctx;
         parameters.max_tokens = 64;
         if (ambient_small) {
             double sum_squares = 0;
@@ -175,6 +184,16 @@ Java_network_orion_voice_service_OrionWhisper_transcribe(
         parameters.abort_callback = should_abort;
         parameters.abort_callback_user_data = &decode;
         if (whisper_full(context.get(), parameters, waveform.data(), length) != 0 || should_abort(&decode)) return nullptr;
+
+        if (ambient_small && hit_token_limit(context.get(), parameters.max_tokens)) {
+            // A capped beam can repeat a whole sentence until the token limit. Re-read the same
+            // samples once using greedy search, sharing the model, cancellation and original deadline.
+            parameters.strategy = WHISPER_SAMPLING_GREEDY;
+            parameters.greedy.best_of = 1;
+            parameters.audio_ctx = greedy_audio_ctx;
+            if (whisper_full(context.get(), parameters, waveform.data(), length) != 0 || should_abort(&decode) ||
+                hit_token_limit(context.get(), parameters.max_tokens)) return nullptr;
+        }
 
         std::string text;
         for (int segment = 0; segment < whisper_full_n_segments(context.get()); ++segment) {

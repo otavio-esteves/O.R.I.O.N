@@ -1,0 +1,9 @@
+Piper Phonemize 1.6.1
+Portuguese text-to-phoneme frontend for the offline Kokoro preview.
+
+Android binary and upstream sources
+https://github.com/csukuangfj/piper-phonemize/releases/tag/v1.6.1
+https://github.com/csukuangfj/piper-phonemize/tree/v1.6.1
+
+The Android artifact includes eSpeak NG pronunciation data. The upstream
+license is included in piper-phonemize-GPL-3.0.txt.

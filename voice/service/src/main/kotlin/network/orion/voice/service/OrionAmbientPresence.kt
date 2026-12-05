@@ -32,7 +32,8 @@ internal class OrionAmbientPresence(private val timeSource: TimeSource = TimeSou
 
     private companion object {
         // The multilingual recognizer can transcribe the final word as "ahí".
-        val question = Regex("(?:(?:oi|ei) )?orion (?:voce )?(?:esta|ta) (?:por )?ah?i")
+        const val presenceWords = "(?:voce )?(?:esta|ta) (?:por )?ah?i"
+        val question = Regex("(?:(?:oi|ei) )?orion $presenceWords|$presenceWords orion")
         val accents = Regex("\\p{M}+")
         val spacedName = Regex("\\bo\\.r\\.i\\.o\\.n\\.?(?=[ ,.!?]|$)")
         val punctuation = Regex("[,.!?]+")

@@ -1,6 +1,7 @@
 package network.orion.app.tasks
 
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 import network.orion.core.actions.*
 import network.orion.core.commands.tasks.*
@@ -182,9 +183,10 @@ internal class OrionTaskKernel(private val db: OrionDatabase, encryption: OrionF
 
     fun pending(): List<OrionTaskPending> = db.actions().taskConfirmations(50).mapNotNull { row ->
         val id = UUID.fromString(row.actionId)
+        val createdAt = Instant.ofEpochMilli(row.createdAt)
         fun unreadable(): OrionTaskPending {
             val operation = when (row.skill) { "task.create" -> TaskOperation.CREATE; "task.complete" -> TaskOperation.COMPLETE; else -> TaskOperation.CANCEL }
-            return OrionTaskPending(TaskConfirmation(id, row.version, operation, null), unreadable =
+            return OrionTaskPending(TaskConfirmation(id, row.version, operation, null, createdAt = createdAt), unreadable =
                 OrionTaskIngressWire("DISMISS", id, UUID.fromString(row.idempotencyKey), UUID.fromString(row.correlationId),
                     actionId = id, actionVersion = row.version, fingerprint = row.confirmationFingerprint, policyVersion = row.policyVersion))
         }
@@ -199,7 +201,7 @@ internal class OrionTaskKernel(private val db: OrionDatabase, encryption: OrionF
                 val task = (OrionCreateTaskPreparer.prepare(CreateTask(taskId, args.getString("title"), key, trace))
                     as? CreateTaskPreparation.Ready)?.task ?: return@mapNotNull unreadable()
                 if (stored.request != OrionCreateTaskActionStore.normalized(id, task, stored.request.policyVersion)) return@mapNotNull unreadable()
-                OrionTaskPending(TaskConfirmation(id, stored.version, TaskOperation.CREATE, task.title, targetId = taskId),
+                OrionTaskPending(TaskConfirmation(id, stored.version, TaskOperation.CREATE, task.title, targetId = taskId, createdAt = createdAt),
                     create = OrionTaskActionPreview(task, id, stored.version, fp, stored.request.policyVersion, stored.status))
             } else {
                 val op = if (row.skill == "task.complete") TaskStatusOperation.COMPLETE else TaskStatusOperation.CANCEL
@@ -209,7 +211,7 @@ internal class OrionTaskKernel(private val db: OrionDatabase, encryption: OrionF
                 if (stored.request != OrionTaskStatusActionStore.normalized(id, change, stored.request.policyVersion)) return@mapNotNull unreadable()
                 val current = query.find(taskId)
                 val title = current?.title?.takeIf { current.state == TaskState.OPEN && current.version == change.expectedVersion }
-                OrionTaskPending(TaskConfirmation(id, stored.version, TaskOperation.valueOf(op.name), title, targetId = taskId),
+                OrionTaskPending(TaskConfirmation(id, stored.version, TaskOperation.valueOf(op.name), title, targetId = taskId, createdAt = createdAt),
                     change = OrionTaskStatusActionPreview(change, id, stored.version, fp, stored.request.policyVersion, stored.status))
             }
         } catch (_: org.json.JSONException) { unreadable() } catch (_: IllegalArgumentException) { unreadable() }

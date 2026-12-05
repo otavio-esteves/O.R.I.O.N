@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -62,6 +63,7 @@ import network.orion.core.commands.timers.*
 import network.orion.core.orchestrator.tasks.*
 import network.orion.core.orchestrator.timers.*
 import network.orion.core.queries.memories.GetMemories
+import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.reminders.*
 import network.orion.core.queries.tasks.*
 import network.orion.core.queries.timers.*
@@ -88,24 +90,29 @@ internal class OrionArchiveRecord(
 internal class ArchiveReview(
     val section: String, val actionId: UUID, val version: Long, val createTarget: UUID?,
     val operation: String, val preview: String?, val searchConsent: Boolean? = null,
+    val createdAt: Instant? = null,
 ) {
     val caption get() = if (section == "Memórias") operation else preview ?: operation
 }
 
 internal suspend fun readArchiveReviews(tasks: TaskGateway, timers: TimerGateway, memories: MemoryGateway,
-    reminders: ReminderGateway): List<ArchiveReview> = buildList {
-    for (item in reminders.pending()) add(ArchiveReview("Lembretes", item.actionId, item.version,
+    reminders: ReminderGateway): List<ArchiveReview> =
+    orderedArchiveReviews(reminders.pending(), tasks.pending(), timers.pending(), memories.pending())
+
+internal fun orderedArchiveReviews(reminders: List<ReminderConfirmation>, tasks: List<TaskConfirmation>,
+    timers: List<TimerConfirmation>, memories: List<MemoryConfirmation>): List<ArchiveReview> = buildList {
+    for (item in reminders) add(ArchiveReview("Lembretes", item.actionId, item.version,
         item.targetId.takeIf { item.operation == ReminderOperation.CREATE }, when (item.operation) {
             ReminderOperation.CREATE -> "Criar lembrete"; ReminderOperation.SNOOZE -> "Adiar lembrete"; ReminderOperation.CANCEL -> "Cancelar lembrete"
-        }, item.title))
-    for (item in tasks.pending()) add(ArchiveReview("Tarefas", item.actionId, item.version,
+        }, item.title, createdAt = item.createdAt))
+    for (item in tasks) add(ArchiveReview("Tarefas", item.actionId, item.version,
         item.targetId.takeIf { item.operation == TaskOperation.CREATE }, when (item.operation) {
             TaskOperation.CREATE -> "Criar tarefa"; TaskOperation.COMPLETE -> "Concluir tarefa"; TaskOperation.CANCEL -> "Cancelar tarefa"
-        }, item.title))
-    for (item in timers.pending()) add(ArchiveReview("Timers", item.actionId, item.version,
+        }, item.title, createdAt = item.createdAt))
+    for (item in timers) add(ArchiveReview("Timers", item.actionId, item.version,
         item.targetId.takeIf { item.operation == TimerOperation.CREATE },
-        if (item.operation == TimerOperation.CREATE) "Criar timer" else "Cancelar timer", item.title))
-    for (item in memories.pending()) {
+        if (item.operation == TimerOperation.CREATE) "Criar timer" else "Cancelar timer", item.title, createdAt = item.createdAt))
+    for (item in memories) {
         val operation = when (item.operation) {
             MemoryOperation.CREATE -> "Guardar memória"; MemoryOperation.CORRECT -> "Corrigir memória"
             MemoryOperation.DELETE -> "Esquecer memória"; MemoryOperation.CONFIRM_CLAIM -> "Confirmar afirmação"
@@ -113,9 +120,9 @@ internal suspend fun readArchiveReviews(tasks: TaskGateway, timers: TimerGateway
             MemoryOperation.ARCHIVE_CONVERSATION, MemoryOperation.FORGET_CONVERSATION -> continue
         }
         add(ArchiveReview("Memórias", item.actionId, item.version,
-            item.targetId.takeIf { item.operation == MemoryOperation.CREATE }, operation, item.content, item.allowSearchIndex))
+            item.targetId.takeIf { item.operation == MemoryOperation.CREATE }, operation, item.content, item.allowSearchIndex, item.createdAt))
     }
-}
+}.sortedWith(compareByDescending<ArchiveReview> { it.createdAt }.thenBy { it.actionId.toString() })
 
 internal suspend fun decideArchiveReview(request: ArchiveReview, confirm: Boolean,
     tasks: TaskGateway, timers: TimerGateway, memories: MemoryGateway, reminders: ReminderGateway): String {
@@ -137,18 +144,29 @@ internal suspend fun decideArchiveReview(request: ArchiveReview, confirm: Boolea
     }
 }
 
-internal class OrionArchivePage(val records: List<OrionArchiveRecord>, val unavailable: List<String>)
+internal class OrionArchivePage(val records: List<OrionArchiveRecord>, val unavailable: List<String>,
+    private val pending: Set<String> = emptySet()) {
+    fun isLoaded(tab: String) = when (tab) {
+        "Tudo" -> pending.isEmpty()
+        "Chat" -> "Conversas" !in pending
+        else -> tab !in pending
+    }
+}
+
+internal val archiveOrder = compareByDescending<OrionArchiveRecord> { it.entry.createdAt }
+    .thenBy { it.entry.destination }.thenBy { it.entry.id }
 
 private val localStamp = DateTimeFormatter.ofPattern("dd/MM/yyyy · HH:mm", Locale.forLanguageTag("pt-BR"))
 private fun stamp(entry: OrionHomeEntry) = entry.createdAt?.atZone(ZoneId.systemDefault())?.format(localStamp)
 
-internal suspend fun readOrionArchive(tasks: TaskGateway, timers: TimerGateway, memories: MemoryGateway,
-    reminders: ReminderGateway): OrionArchivePage = withContext(Dispatchers.IO) {
+internal suspend fun readOrionArchiveSection(sectionName: String, tasks: TaskGateway, timers: TimerGateway,
+    memories: MemoryGateway, reminders: ReminderGateway): OrionArchivePage = withContext(Dispatchers.IO) {
     val records = ArrayList<OrionArchiveRecord>()
     val unavailable = ArrayList<String>()
-    suspend fun collect(section: String, read: suspend (UUID?) -> Pair<List<OrionArchiveRecord>, UUID?>?) {
-        var cursor: UUID? = null
-        val seen = mutableSetOf<UUID>()
+    suspend fun collect(section: String, read: suspend (OrionRecordCursor?) -> Pair<List<OrionArchiveRecord>, OrionRecordCursor?>?) {
+        if (section != sectionName) return
+        var cursor: OrionRecordCursor? = null
+        val seen = mutableSetOf<OrionRecordCursor>()
         do {
             val page = try {
                 read(cursor)
@@ -208,8 +226,7 @@ internal suspend fun readOrionArchive(tasks: TaskGateway, timers: TimerGateway, 
         OrionArchiveRecord(OrionHomeEntry(it.id.toString(), "Chat", "Conversa guardada", "Conversa", it.createdAt),
             conversationVersion = it.version)
     }?.let { it to null } }
-    OrionArchivePage(records.sortedWith(compareByDescending<OrionArchiveRecord> { it.entry.createdAt }
-        .thenBy { it.entry.destination }.thenBy { it.entry.id }), unavailable)
+    OrionArchivePage(records, unavailable)
 }
 
 internal val archiveSections = listOf("Tudo", "Lembretes", "Tarefas", "Memórias", "Timers")
@@ -294,28 +311,38 @@ internal fun OrionArchiveScreen(page: OrionArchivePage?, open: (String) -> Unit,
     tab: String = "Tudo", onTab: (String) -> Unit = {}, create: (String) -> Unit = open,
     pending: List<ArchiveReview> = emptyList(), onReview: (ArchiveReview) -> Unit = { open(it.section) }, choice: TaskConfirmation? = null, resolving: Boolean = false,
     resolve: (TaskConfirmation, Boolean) -> Unit = { _, _ -> }, refresh: () -> Unit = {},
-    selectedReview: ArchiveReview? = null, decideReview: (ArchiveReview, Boolean) -> Unit = { _, _ -> }) {
+    selectedReview: ArchiveReview? = null, decideReview: (ArchiveReview, Boolean) -> Unit = { _, _ -> },
+    reviewsUnavailable: Boolean = false) {
     var tools by remember { mutableStateOf(false) }
     var count by rememberSaveable(tab) { mutableIntStateOf(40) }
     val colors = MaterialTheme.colorScheme
     val filtered = remember(page, tab) {
         val rows = page?.records.orEmpty()
-        when (tab) {
-            "Tudo" -> rows
-            "Lembretes" -> rows.filter { it.entry.destination == tab }.sortedBy { it.reminderTime?.toInstant() }
-            else -> rows.filter { it.entry.destination == tab }
-        }
+        if (tab == "Tudo") rows else rows.filter { it.entry.destination == tab }
     }
-    // The footer sits at the bottom on an empty list and follows long lists as they scroll.
+    val review = remember(pending, tab) { pending.filter { tab == "Tudo" || it.section == tab } }
     Column(Modifier.fillMaxSize()) {
         LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("orion_archive")) {
-            item {
+            item(key = "categorias") {
                 Spacer(Modifier.height(26.dp))
                 OrionPageHeading("Arquivo")
                 Spacer(Modifier.height(18.dp))
                 ArchiveTabs(tab, onTab)
             }
-            val review = pending.filter { tab == "Tudo" || it.section == tab }
+            stickyHeader(key = "acoes") {
+                FlowRow(Modifier.fillMaxWidth().background(colors.background).padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FileAction(archiveCreateLabels.getValue(tab), R.drawable.orion_add,
+                        { if (tab == "Tudo") open("Chat") else create(tab) }, primary = true)
+                    when (tab) {
+                        "Memórias" -> FileAction("Buscar e selecionar", sectionIcon(tab), { open("ferramentas/Memórias") })
+                        "Lembretes" -> FileAction("Alertas e sugestões", sectionIcon(tab), { open("ferramentas/Lembretes") })
+                    }
+                }
+            }
+            if (reviewsUnavailable) item {
+                Text("Pedidos para revisar indisponíveis.", style = MaterialTheme.typography.bodySmall)
+            }
             if (review.isNotEmpty()) {
                 item { Text("Para revisar", Modifier.padding(top = 26.dp, bottom = 9.dp), fontSize = 13.sp, color = colors.onSurfaceVariant) }
                 items(review, key = { "pedido/" + it.actionId }) { request ->
@@ -347,13 +374,12 @@ internal fun OrionArchiveScreen(page: OrionArchivePage?, open: (String) -> Unit,
                     HorizontalDivider(color = colors.outlineVariant)
                 }
             }
-            if (page == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            else {
+            if (page != null) {
                 if (page.unavailable.isNotEmpty()) item { Text("Indisponível agora · "+page.unavailable.joinToString(), style = MaterialTheme.typography.bodySmall) }
-                if (filtered.isEmpty()) item {
+                if (filtered.isEmpty() && page.isLoaded(tab) && (page.unavailable.isEmpty() || tab != "Tudo" && tab !in page.unavailable)) item {
                     Text(emptyLabels.getValue(tab), Modifier.padding(top = 25.dp, bottom = 10.dp),
                         style = OrionTextStyle(15f, 400, 22.5f), color = colors.onSurfaceVariant)
-                } else item {
+                } else if (filtered.isNotEmpty()) item {
                     Text(if (tab == "Tudo") "Confirmados" else tab, Modifier.padding(top = 26.dp, bottom = 9.dp),
                         fontSize = 13.sp, fontWeight = FontWeight(550), color = colors.onSurfaceVariant)
                 }
@@ -389,13 +415,6 @@ internal fun OrionArchiveScreen(page: OrionArchivePage?, open: (String) -> Unit,
             }
             item {
                 Spacer(Modifier.height(16.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FileAction(archiveCreateLabels.getValue(tab), R.drawable.orion_add, { if (tab == "Tudo") open("Chat") else create(tab) })
-                    when (tab) {
-                        "Memórias" -> FileAction("Buscar e selecionar", sectionIcon(tab), { open("ferramentas/Memórias") })
-                        "Lembretes" -> FileAction("Alertas e sugestões", sectionIcon(tab), { open("ferramentas/Lembretes") })
-                    }
-                }
                 val description = when (tab) {
                     "Timers" -> "Contagem local. Alertas em segundo plano ainda não estão disponíveis."
                     "Lembretes" -> "Lembretes ficam salvos. Abra um lembrete para autorizar um aviso falado ou uma notificação."
@@ -523,8 +542,9 @@ internal fun OrionArchiveDetail(record: OrionArchiveRecord?, loading: Boolean, o
     home: () -> Unit, tasks: TaskGateway, timers: TimerGateway, reminders: ReminderGateway, memories: MemoryGateway,
     refresh: suspend () -> Unit, receipt: String? = null, sourcePhrase: String? = null, today: java.time.LocalDate? = null) {
     if (record == null) {
-        if (loading) LinearProgressIndicator(Modifier.fillMaxWidth()) else Column {
-            Spacer(Modifier.height(26.dp)); OrionPageHeading("Registro indisponível")
+        Column {
+            Spacer(Modifier.height(26.dp))
+            OrionPageHeading(if (loading) "Registro" else "Registro indisponível")
             Spacer(Modifier.height(18.dp))
             FileAction("Ver arquivo", network.orion.feature.home.R.drawable.orion_archive, { open("Arquivo") })
         }
@@ -621,7 +641,7 @@ internal fun OrionArchiveDetail(record: OrionArchiveRecord?, loading: Boolean, o
                 ArchiveOutcome.UNAVAILABLE -> "O pedido está indisponível agora."
                 ArchiveOutcome.FORGOTTEN -> "A memória já foi esquecida."
             }
-            refresh()
+            if (outcome == ArchiveOutcome.REJECTED || outcome == ArchiveOutcome.UNAVAILABLE) refresh()
             if (request.operation == ArchiveOperation.FORGET_MEMORY &&
                 ((yes && outcome == ArchiveOutcome.APPLIED) || outcome == ArchiveOutcome.FORGOTTEN)) open("Arquivo")
         }

@@ -1,6 +1,7 @@
 package network.orion.app.memories
 
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.Callable
 import network.orion.core.actions.*
@@ -199,10 +200,11 @@ internal class OrionMemoryKernel(private val db: OrionDatabase, encryption: Orio
 
     fun pending(): List<OrionMemoryPending> = db.actions().memoryConfirmations(50).mapNotNull { row ->
         val id = UUID.fromString(row.actionId)
+        val createdAt = Instant.ofEpochMilli(row.createdAt)
         val kind = MemoryStatusOperation.entries.find { it.skillName == row.skill }
         val operation = kind?.let { MemoryOperation.valueOf(it.name) } ?: MemoryOperation.CREATE
         fun unreadable(): OrionMemoryPending {
-            return OrionMemoryPending(MemoryConfirmation(id, row.version, operation, null), unreadable =
+            return OrionMemoryPending(MemoryConfirmation(id, row.version, operation, null, createdAt = createdAt), unreadable =
                 OrionMemoryIngressWire("DISMISS", id, UUID.fromString(row.idempotencyKey), UUID.fromString(row.correlationId),
                     actionId = id, actionVersion = row.version, fingerprint = row.confirmationFingerprint, policyVersion = row.policyVersion))
         }
@@ -217,14 +219,14 @@ internal class OrionMemoryKernel(private val db: OrionDatabase, encryption: Orio
                 val memory = (OrionCreateMemoryPreparer.prepare(CreateMemory(memoryId, args.getString("content"), key, trace, args.optBoolean("allowSearchIndex")))
                     as? CreateMemoryPreparation.Ready)?.memory ?: return@mapNotNull unreadable()
                 if (stored.request != OrionCreateMemoryActionStore.normalized(id, memory, stored.request.policyVersion)) return@mapNotNull unreadable()
-                OrionMemoryPending(MemoryConfirmation(id, stored.version, MemoryOperation.CREATE, memory.content, memory.allowSearchIndex, targetId = memoryId),
+                OrionMemoryPending(MemoryConfirmation(id, stored.version, MemoryOperation.CREATE, memory.content, memory.allowSearchIndex, targetId = memoryId, createdAt = createdAt),
                     create = OrionMemoryActionPreview(memory, id, stored.version, fp, stored.request.policyVersion, stored.status))
             } else {
                 val change = decodeMemoryRevision(kind ?: return@mapNotNull unreadable(),
                     stored.request.canonicalNormalizedArguments, key, trace)
                 if (stored.request != OrionMemoryStatusActionStore.normalized(id, change, stored.request.policyVersion)) return@mapNotNull unreadable()
                 OrionMemoryPending(MemoryConfirmation(id, stored.version, operation, revisionPreview(change),
-                    change.replacement?.allowSearchIndex, targetId = memoryId),
+                    change.replacement?.allowSearchIndex, targetId = memoryId, createdAt = createdAt),
                     change = OrionMemoryStatusActionPreview(change, id, stored.version, fp, stored.request.policyVersion, stored.status))
             }
         } catch (_: org.json.JSONException) { unreadable() } catch (_: IllegalArgumentException) { unreadable() }

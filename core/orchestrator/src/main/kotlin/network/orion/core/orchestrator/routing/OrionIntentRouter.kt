@@ -18,6 +18,24 @@ import network.orion.core.skills.metadata.tasks.OrionCreateTaskDescriptor
 /** Producer metadata only. A source label is never user presence, policy or execution authority. */
 enum class OrionRoutingSource { UI_TEXT, EXTERNAL_CONTENT, VOICE_FINAL }
 
+private val assistantAddress = Regex("""^[oó]rion[,.!]? +""", RegexOption.IGNORE_CASE)
+
+/** Remove a leading vocative from an interactive request after validating the original text. */
+fun withoutOrionAddress(text: String): String = text.trimStart().replaceFirst(assistantAddress, "")
+
+private val please = Regex("""^por favor,? +""", RegexOption.IGNORE_CASE)
+private val politeModal = Regex("""^(?:voc[êe] )?(?:pode|poderia) +(?=(?:adicionar|colocar|incluir|criar|registrar|guardar|anotar|memorizar|lembrar) )""", RegexOption.IGNORE_CASE)
+private val finalQuestionMark = Regex("""\?(?= *$)""")
+
+/** A polite request can have one final question mark after a concrete requested operation. */
+fun explicitRequestBody(text: String): String? {
+    if (OrionChatInputPolicy.validate(text) != null) return null
+    val phrase = withoutOrionAddress(text).replaceFirst(please, "")
+    val modal = politeModal.find(phrase)
+    val body = if (modal == null) phrase else phrase.substring(modal.value.length).replace(finalQuestionMark, "")
+    return body.takeUnless { '?' in it }
+}
+
 /** Retain inputId across replay; a new explicit request gets a new inputId. Never persist raw text here. */
 class OrionRoutingInput(
     val text: String,
@@ -106,6 +124,7 @@ class OrionIntentRouter {
                 input.text.substring(colon + 1)
             input.source == OrionRoutingSource.VOICE_FINAL && command.startsWith("criar tarefa ") ->
                 input.text.trimStart().substring("criar tarefa ".length)
+            input.source == OrionRoutingSource.VOICE_FINAL -> requestedTaskTitle(input.text)
             else -> null
         }
         if (title != null) {
@@ -135,6 +154,22 @@ class OrionIntentRouter {
     }
     companion object {
         const val MAX_INPUT_UTF8_BYTES = OrionChatInputPolicy.MAX_UTF8_BYTES
+        private val createTask = Regex(
+            """(?:cri[ea]|criar|adicion[ae]|adicionar|incluir|inclu[ai]|registr[ae]|registrar) (?:uma |a )?(?:nova )?tarefa (?:para |de )?(.+)""",
+            RegexOption.IGNORE_CASE,
+        )
+        private val addToTaskList = Regex(
+            """(?:adicion[ae]|adicionar|coloca|coloque|colocar|inclu[ai]|incluir) (.+?) (?:[àa]|na) (?:minha )?lista de tarefas[.!]? *""",
+            RegexOption.IGNORE_CASE,
+        )
+
+        /** Extracts a literal title for validation by the existing task flow. */
+        fun requestedTaskTitle(text: String): String? {
+            val phrase = explicitRequestBody(text) ?: return null
+            val listItem = addToTaskList.matchEntire(phrase)
+            if (listItem != null) return listItem.groupValues[1]
+            return createTask.matchEntire(phrase)?.groupValues?.get(1)
+        }
         private val ASCII_SPACES = Regex(" +")
         private val TASK_LIST_ALIASES = setOf("listar tarefas", "ver tarefas", "minhas tarefas", "quais são minhas tarefas")
         private val BATTERY_ALIASES = setOf("bateria", "consultar bateria", "como está a bateria")

@@ -147,6 +147,18 @@ class OrionGgufValidatorTest {
         assertInvalid(model(metadataExtra = 1) { number("split.count", 2) })
     }
 
+    @Test fun discardedVocabularyEntriesValidateEachUtf8SequenceAcrossBufferBoundaries() {
+        fun vocabulary(vararg tokens: ByteArray) = model(metadataExtra = 1) {
+            string("tokenizer.ggml.tokens"); u32(9); u32(8); u64(tokens.size.toLong())
+            tokens.forEach(::rawString)
+        }
+        val longToken = "😀".repeat(20_000).toByteArray()
+        assertNotNull(inspect(vocabulary(byteArrayOf(), longToken, "ação".toByteArray())))
+        assertInvalid(vocabulary(longToken.copyOf(longToken.size - 1)))
+        assertInvalid(vocabulary(byteArrayOf(0xe2.toByte()), byteArrayOf(0x82.toByte(), 0xac.toByte())))
+        assertInvalid(vocabulary(longToken.apply { this[size / 2] = 0xff.toByte() }))
+    }
+
     @Test fun requiredMetadataMustHaveItsStandardType() {
         assertInvalid(model(metadataExtra = 1) { number("general.architecture", 2) })
         val missing = Writer().apply {
@@ -169,6 +181,13 @@ class OrionGgufValidatorTest {
             fail("Interrupted parse returned normally")
         } catch (_: InterruptedException) { assertTrue(Thread.currentThread().isInterrupted) }
         finally { Thread.interrupted() }
+    }
+
+    @Test fun parserReadsOnlyWithinDeclaredFileLengthEvenFromALongerStream() {
+        val bytes = model()
+        val input = bytes.inputStream()
+        assertNull(validator.inspect(input, 10))
+        assertEquals(bytes.size - 10, input.available())
     }
 
     @Test fun storageReadFailureIsDistinctFromInvalidModelStructure() {

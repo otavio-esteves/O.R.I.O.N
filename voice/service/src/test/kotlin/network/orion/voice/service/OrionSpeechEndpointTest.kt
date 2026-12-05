@@ -10,6 +10,59 @@ class OrionSpeechEndpointTest {
     private val rate = OrionVoiceActivityDetection.sampleRate
     private val thresholdFrames = (3 * rate + frame - 1) / frame
 
+    @Test fun aDeadlineDuringSpeechDoesNotCommitAPartialTurn() {
+        for (limit in listOf(8 * rate, 16 * rate)) {
+            val pcm = ShortArray(limit) { 600 }
+            val endpoint = OrionSpeechEndpoint { .9f }
+            // A full buffer and a recorder timeout during a shorter read used to
+            // produce the same final PCM as an explicit press of Finish.
+            assertFalse(endpoint.observe(pcm, pcm.size - frame))
+            assertNull(endpoint.finalUtterance(pcm, pcm.size - frame, limit, manuallyFinished = false))
+            assertFalse(endpoint.observe(pcm, pcm.size))
+            assertNull(endpoint.finalUtterance(pcm, pcm.size, limit, manuallyFinished = false))
+            assertArrayEquals(pcm, endpoint.finalUtterance(pcm, pcm.size, limit, manuallyFinished = true))
+        }
+    }
+
+    @Test fun theLastWordAtTheLimitCanFinishWithSilenceOutsideTheDecoderBuffer() {
+        for (limit in listOf(8 * rate, 16 * rate)) {
+            val pcm = ShortArray(limit + thresholdFrames * frame)
+            pcm.fill(600, 0, limit)
+            val endpoint = OrionSpeechEndpoint { if (it.first() == 600.toShort()) .9f else 0f }
+            assertFalse(endpoint.observe(pcm, limit))
+            assertTrue(endpoint.observe(pcm, pcm.size))
+            assertArrayEquals(pcm.copyOf(limit), endpoint.finalUtterance(pcm, pcm.size, limit, manuallyFinished = false))
+        }
+    }
+
+    @Test fun speechResumingAcrossTheLimitCannotSubmitOnlyTheFirstPart() {
+        val limit = 8 * rate
+        val pcm = ShortArray(limit + rate) { 600 }
+        pcm.fill(0, limit - rate, limit + 4 * frame)
+        val endpoint = OrionSpeechEndpoint { if (it.first() == 600.toShort()) .9f else 0f }
+        assertFalse(endpoint.observe(pcm, pcm.size))
+        assertNull(endpoint.finalUtterance(pcm, pcm.size, limit, manuallyFinished = false))
+        assertNull(endpoint.finalUtterance(pcm, pcm.size, limit, manuallyFinished = true))
+    }
+
+    @Test fun selectsTheShortRecognitionProfileOnlyAfterSpeechPausesOrEnds() {
+        var confidence = 0f
+        val endpoint = OrionSpeechEndpoint { confidence }
+        val pcm = ShortArray(4 * rate)
+        endpoint.observe(pcm, 8 * frame)
+        assertNull(endpoint.shortTurnForRecognition(finished = true))
+        confidence = .9f
+        endpoint.observe(pcm, 22 * frame)
+        assertNull(endpoint.shortTurnForRecognition())
+        assertEquals(true, endpoint.shortTurnForRecognition(finished = true))
+        confidence = 0f
+        endpoint.observe(pcm, 46 * frame)
+        assertEquals(true, endpoint.shortTurnForRecognition())
+        confidence = .9f
+        endpoint.observe(pcm, pcm.size)
+        assertEquals(false, endpoint.shortTurnForRecognition())
+    }
+
     @Test fun threeSecondsOfCapturedSilenceAfterTheLastWordEndsOneTurn() {
         // Nine seconds of leading silence and a pause within the utterance are both legal.
         val markers = List(282) { 0f } + List(10) { .88f } + List(thresholdFrames - 1) { .02f } +
@@ -93,6 +146,81 @@ class OrionSpeechEndpointTest {
         val endpoint = OrionSpeechEndpoint { .1f }
         assertFalse(endpoint.observe(pcm, endOfWord + 2 * rate))
         assertTrue(endpoint.observe(pcm, pcm.size))
+    }
+
+    @Test fun softSpeechAfterARecognizedWordKeepsTheTurnOpenUntilTheActualPause() {
+        val loudFrames = 12
+        val softFrames = 130
+        val wordEnd = (loudFrames + softFrames) * frame
+        val pcm = ShortArray(wordEnd + 4 * rate) { i ->
+            val seconds = i.toDouble() / rate
+            val gain = when {
+                i < loudFrames * frame -> 1_200.0
+                i < wordEnd -> 260 + 140 * sin(2 * PI * 3 * seconds)
+                else -> 100.0 // steady room hum
+            }
+            (gain * sin(2 * PI * 156.25 * seconds)).toInt().toShort()
+        }
+        var evaluated = 0
+        val endpoint = OrionSpeechEndpoint { if (evaluated++ < loudFrames) .85f else .10f }
+        val stopped = (frame..pcm.size step frame).first { endpoint.observe(pcm, it) }
+
+        assertTrue("Stopped during the quiet continuation", stopped >= wordEnd + 2 * rate)
+        val audio = checkNotNull(endpoint.utterance(pcm, stopped))
+        assertTrue(audio.size >= wordEnd)
+        assertArrayEquals(pcm.copyOf(wordEnd), audio.copyOfRange(0, wordEnd))
+    }
+
+    @Test fun modelOnsetAfterAShortPausePreservesTheFirstQuietWord() {
+        val pcm = ShortArray(2 * rate) { i ->
+            val seconds = i.toDouble() / rate
+            val gain = when {
+                i < rate / 2 -> 132 + 50 * sin(2 * PI * 4 * seconds)
+                i < 3 * rate / 2 -> 150.0
+                else -> 1_200.0
+            }
+            (gain * sin(2 * PI * 156.25 * seconds)).toInt().toShort()
+        }
+        var analyzed = 0
+        val endpoint = OrionSpeechEndpoint {
+            analyzed += frame
+            if (analyzed > 3 * rate / 2) .85f else .10f
+        }
+        assertFalse(endpoint.observe(pcm, pcm.size))
+        assertArrayEquals(pcm, endpoint.utterance(pcm, pcm.size))
+    }
+
+    @Test fun quietWordsAroundALoudMiddleSurviveWithoutNeuralDetection() {
+        val pcm = ShortArray(4 * rate) { i ->
+            val t = i.toDouble() / rate
+            val gain = when {
+                t in .2..1.15 || t in 2.0..3.1 -> 144 + 24 * sin(2 * PI * 4 * t)
+                t in 1.25..1.9 -> 1_200.0
+                else -> 120.0 // steady background raises the whole-recording energy threshold
+            }
+            (gain * sin(2 * PI * 156.25 * t)).toInt().toShort()
+        }
+        for (confidence in listOf(null, .1f)) {
+            val endpoint = OrionSpeechEndpoint { confidence }
+            assertFalse(endpoint.observe(pcm, pcm.size))
+            val speech = checkNotNull(endpoint.utterance(pcm, pcm.size))
+            val lastWordEnd = 31 * rate / 10
+            assertTrue(speech.size >= lastWordEnd)
+            assertArrayEquals(pcm.copyOf(lastWordEnd), speech.copyOf(lastWordEnd))
+            assertTrue(speech.size < pcm.size)
+        }
+    }
+
+    @Test fun keepsTheExistingCropWhenItAlreadyContainsAllDetectedSpeech() {
+        val first = 25
+        val end = 69
+        val pcm = ShortArray(100 * frame) { i -> if (i / frame in 35..58) 1_200 else 30 }
+        var position = 0
+        val endpoint = OrionSpeechEndpoint { if (position++ in first until end) .8f else .05f }
+        assertFalse(endpoint.observe(pcm, pcm.size))
+        val crop = checkNotNull(OrionVoiceActivityDetection.speechRange(pcm, pcm.size))
+        assertTrue(first * frame in crop && end * frame - 1 in crop)
+        assertArrayEquals(pcm.copyOfRange(crop.first, crop.last + 1), endpoint.utterance(pcm, pcm.size))
     }
 
     @Test fun fallbackRejectsSteadyHumButEndpointsModulatedVoicing() {

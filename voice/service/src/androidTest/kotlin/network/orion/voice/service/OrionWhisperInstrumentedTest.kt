@@ -1,5 +1,9 @@
 package network.orion.voice.service
 
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.res.Resources
+import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -15,6 +19,78 @@ import org.junit.runner.RunWith
 /** Opt-in software check using a pinned local model and synthetic 16 kHz mono PCM. */
 @RunWith(AndroidJUnit4::class)
 class OrionWhisperInstrumentedTest {
+    /** Public CORAA speech that the multilingual model sometimes transcribed as English. */
+    @Test fun recognizesShortBrazilianSpeechAfterBothCapturePaths() {
+        assumeTrue(InstrumentationRegistry.getArguments().getString("orion_voice_fixture") == "coraa_pt_br")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
+        val root = File(context.filesDir, "orion_public_stt")
+        val baselineContext = object : ContextWrapper(context) {
+            override fun getNoBackupFilesDir() = File(root, "baseline")
+            override fun getAssets() = Resources.getSystem().assets
+        }
+        val weights = mapOf(
+            "baseline" to checkNotNull(OrionParakeet.verified(baselineContext)),
+            "candidate" to checkNotNull(OrionParakeet.verified(context)),
+        )
+        // Both fixtures must pass the production SHA checks and represent the intended profiles.
+        assertEquals(652_282_294L, File(weights.getValue("baseline"), "encoder.int8.onnx").length())
+        assertEquals(652_282_302L, File(weights.getValue("candidate"), "encoder.int8.onnx").length())
+        val references = mapOf(
+            "127804_nurc_" to tokens("problema de válvula"),
+            "128020_nurc_" to tokens("mais perfeita mais"),
+            "128221_nurc_" to tokens("é somente meia perna"),
+        )
+        val errors = mutableMapOf("baseline" to 0, "candidate" to 0)
+        for (interactive in listOf(false, true)) {
+            val profile = if (interactive) "interactive" else "ambient"
+            val segments = references.keys.associateWith { id ->
+                val input = readFixture(File(root, "$id.pcm"))
+                val rate = OrionVoiceActivityDetection.sampleRate
+                val raw = ShortArray(rate / 2 + input.size + 4 * rate)
+                input.copyInto(raw, rate / 2)
+                input.fill(0)
+                try {
+                    if (interactive) shortInteractiveSegment(context, raw) else ambientSegment(context, raw, id)
+                } finally { raw.fill(0) }
+            }
+            try {
+                for ((model, directory) in weights) {
+                    check(OrionParakeet.hasHeadroom(context))
+                    val metrics = Bundle()
+                    var total = 0
+                    checkNotNull(OrionParakeet.open(directory, shortTurn = interactive)).use { recognizer ->
+                        for ((id, pcm) in segments) {
+                            val heard = tokens(recognizer.transcribe(pcm).orEmpty())
+                            val edits = distance(references.getValue(id), heard)
+                            total += edits
+                            metrics.putInt(id, edits)
+                        }
+                    }
+                    errors[model] = errors.getValue(model) + total
+                    metrics.putString("profile", profile)
+                    metrics.putString("model", model)
+                    metrics.putInt("words", references.values.sumOf { it.size })
+                    metrics.putInt("errors", total)
+                    instrumentation.sendStatus(0, metrics)
+                }
+            } finally { segments.values.forEach { it.fill(0) } }
+        }
+        assertTrue("Expected fewer word errors across both capture paths: $errors",
+            errors.getValue("candidate") < errors.getValue("baseline"))
+    }
+
+    private fun shortInteractiveSegment(context: Context, raw: ShortArray): ShortArray =
+        checkNotNull(OrionSileroVad.open(context)).use { vad ->
+            val detector = OrionSpeechEndpoint(vad::confidence)
+            try {
+                val end = (OrionSileroVad.frameSamples..raw.size step OrionSileroVad.frameSamples)
+                    .first { detector.observe(raw, it) }
+                assertEquals(true, detector.shortTurnForRecognition(finished = true))
+                checkNotNull(detector.utterance(raw, end))
+            } finally { detector.clear() }
+        }
+
     @Test fun transcribesConsecutiveAmbientSpeechAcrossTheCaptureLimit() {
         val opts = InstrumentationRegistry.getArguments()
         val mode = opts.getString("orion_voice_fixture")

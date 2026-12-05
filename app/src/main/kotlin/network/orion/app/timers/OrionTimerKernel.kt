@@ -1,6 +1,7 @@
 package network.orion.app.timers
 
 import java.time.Duration
+import java.time.Instant
 import java.util.UUID
 import network.orion.core.actions.*
 import network.orion.core.commands.timers.*
@@ -174,9 +175,10 @@ internal class OrionTimerKernel(private val db: OrionDatabase, encryption: Orion
 
     fun pending(): List<OrionTimerPending> = db.actions().timerConfirmations(50).mapNotNull { row ->
         val id = UUID.fromString(row.actionId)
+        val createdAt = Instant.ofEpochMilli(row.createdAt)
         fun unreadable(): OrionTimerPending {
             val operation = when (row.skill) { "timer.create" -> TimerOperation.CREATE; else -> TimerOperation.CANCEL }
-            return OrionTimerPending(TimerConfirmation(id, row.version, operation, null), unreadable =
+            return OrionTimerPending(TimerConfirmation(id, row.version, operation, null, createdAt = createdAt), unreadable =
                 OrionTimerIngressWire("DISMISS", id, UUID.fromString(row.idempotencyKey), UUID.fromString(row.correlationId),
                     actionId = id, actionVersion = row.version, fingerprint = row.confirmationFingerprint, policyVersion = row.policyVersion))
         }
@@ -191,7 +193,7 @@ internal class OrionTimerKernel(private val db: OrionDatabase, encryption: Orion
                 val timer = (OrionCreateTimerPreparer.prepare(CreateTimer(timerId, args.getString("title"), args.getLong("durationMillis"), key, trace))
                     as? CreateTimerPreparation.Ready)?.timer ?: return@mapNotNull unreadable()
                 if (stored.request != OrionCreateTimerActionStore.normalized(id, timer, stored.request.policyVersion)) return@mapNotNull unreadable()
-                OrionTimerPending(TimerConfirmation(id, stored.version, TimerOperation.CREATE, timer.title, timer.durationMillis, targetId = timerId),
+                OrionTimerPending(TimerConfirmation(id, stored.version, TimerOperation.CREATE, timer.title, timer.durationMillis, targetId = timerId, createdAt = createdAt),
                     create = OrionTimerActionPreview(timer, id, stored.version, fp, stored.request.policyVersion, stored.status))
             } else {
                 val op = TimerStatusOperation.CANCEL
@@ -200,7 +202,7 @@ internal class OrionTimerKernel(private val db: OrionDatabase, encryption: Orion
                 if (stored.request != OrionTimerStatusActionStore.normalized(id, change, stored.request.policyVersion)) return@mapNotNull unreadable()
                 val current = query.find(timerId)
                 val title = current?.title?.takeIf { current.state != TimerState.CANCELLED && current.version == change.expectedVersion }
-                OrionTimerPending(TimerConfirmation(id, stored.version, TimerOperation.valueOf(op.name), title, current?.durationMillis, targetId = timerId),
+                OrionTimerPending(TimerConfirmation(id, stored.version, TimerOperation.valueOf(op.name), title, current?.durationMillis, targetId = timerId, createdAt = createdAt),
                     change = OrionTimerStatusActionPreview(change, id, stored.version, fp, stored.request.policyVersion, stored.status))
             }
         } catch (_: org.json.JSONException) { unreadable() } catch (_: IllegalArgumentException) { unreadable() }

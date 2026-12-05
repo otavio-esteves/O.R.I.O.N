@@ -1,0 +1,33 @@
+Synthetic Brazilian Portuguese recognizer test clips. The clips contain no microphone recordings.
+
+Piper pt_BR-faber-medium (INT8), trained on CC0 audio.
+https://huggingface.co/rhasspy/piper-voices/tree/main/pt/pt_BR/faber/medium
+
+Piper pt_BR-edresson-low, voice by Edresson Casanova, trained on TTS-Portuguese-Corpus (CC BY 4.0).
+https://github.com/Edresson/TTS-Portuguese-Corpus
+https://creativecommons.org/licenses/by/4.0/
+
+Generated with sherpa-onnx 1.12.33. Mono little-endian PCM16, resampled to 16 kHz,
+trimmed to speech and padded with 400 ms of silence on each side for decoder input.
+faber-reminder and faber-reminder-truncated use the same resampled utterance.
+The first rounds to the nearest PCM16 sample and the second truncates toward zero.
+
+faber-trailing-address and faber-trailing-bruno use the same Piper Faber voice
+for "Está por aí, Orion?" and "Está por aí, Bruno?". english-hello-too uses
+eSpeak NG 1.52.0 (en-us) to synthesize "Hello too." as an English control.
+All three are resampled with linear interpolation to mono PCM16 at 16 kHz and
+padded with 400 ms of silence at both ends.
+
+faber-pode-ir, faber-olha-um, faber-orion, faber-oi-orion, faber-julio,
+faber-julio-2 and faber-oi-julio use Piper Faber at speed 1.02 for "Pode ir",
+"Olha um", "Orion", "Oi, Orion", two takes of "Júlio", and "Oi, Júlio". Each generated
+waveform is resampled linearly to mono PCM16 at 16 kHz with 400 ms of
+silence added at each end. The following SHA-256 digests identify the clips.
+
+e0b91e1bf418ed4fce587e17685b85ba3dd7deaa520ce27e7ed3c3169b0a9342  faber-pode-ir.pcm
+008df4d09d287dee636578bed7dda18f70ee782484a8607a6bd889bc3632ac44  faber-orion.pcm
+9c2bac0fddd1a78e3c437bfd7d38b6fdf39837fbd5a3365aa06f7d86ce28afa0  faber-oi-orion.pcm
+b55ffeb4edf541363ce231a824daa260925ee8c6e0e850d3bb3a699d09d6cade  faber-olha-um.pcm
+b6f8e948d6553d08433f2c3483cd5e831a7756597bb3bab96d16b95921a7ca61  faber-julio.pcm
+69abbc7d73ac2695e34fa887caa921ebc6609e9472e122c6ddf60f2de41916cc  faber-oi-julio.pcm
+66b9c22c006e0397170e5823fc34f1a801e1a0da3e848425b9ab3a0d8e4518ac  faber-julio-2.pcm

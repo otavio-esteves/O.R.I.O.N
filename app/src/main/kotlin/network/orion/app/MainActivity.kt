@@ -16,7 +16,9 @@ import androidx.activity.compose.setContent
 import java.util.UUID
 import java.time.ZoneId
 import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.ViewModelProvider
+import network.orion.app.resources.OrionOpeningBatteryNotice
+import network.orion.app.resources.OpeningBatteryNotice
 import network.orion.core.health.OrionSubsystem
 import network.orion.core.time.AndroidOrionClock
 import network.orion.feature.home.OrionPresence
@@ -97,7 +99,7 @@ class MainActivity : ComponentActivity() {
     private var chat: network.orion.core.orchestrator.chat.OrionChatController? = null
     private var notificationRevision by mutableLongStateOf(0L)
     private var tasksNavigation by mutableLongStateOf(0L)
-    private var assistantTalkRequested by mutableStateOf(false)
+    private val batteryNotice by lazy { ViewModelProvider(this)[OrionOpeningBatteryNotice::class.java] }
     private val notificationPermissionRequest = registerForActivityResult(ActivityResultContracts.RequestPermission()) {
         notificationRevision++
         (application as OrionApplication).mainRuntime?.refreshNotificationHealth()
@@ -107,7 +109,6 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val runtime = checkNotNull((application as OrionApplication).mainRuntime)
-        assistantTalkRequested = savedInstanceState == null && isAssistantTalkRequest(intent)
         if (intent.getBooleanExtra(OrionSentinelOpenActivity.OPEN_TASKS, false)) {
             intent.removeExtra(OrionSentinelOpenActivity.OPEN_TASKS)
             tasksNavigation++
@@ -120,7 +121,7 @@ class MainActivity : ComponentActivity() {
         val chatController = network.orion.core.orchestrator.chat.OrionChatController(
             lifecycleScope, tasks, runtime.deviceGateway,
             network.orion.app.chat.OrionChatCortexAdapter(clock) {
-                runtime.cortexRuntime()?.let { network.orion.app.chat.OrionOwnedChatRuntime(it, runtime::recordPreviewInference, runtime.interactivePower) }
+                runtime.cortexRuntime()?.let { network.orion.app.chat.OrionOwnedChatRuntime(it, runtime::recordPreviewInference) }
             }, network.orion.core.orchestrator.chat.OrionChatMemorySource(runtime::chatMemories), wallNow = clock::wallNow).also { chat = it }
         reminderChannel = runtime.reminderAdmissions.openUiChannel()
         reminderChannel.onWindowFocus(hasWindowFocus())
@@ -138,7 +139,6 @@ class MainActivity : ComponentActivity() {
         setContent {
             val appearance by runtime.appearance.collectAsState()
             OrionTheme(appearance ?: OrionAppearance()) {
-                network.orion.app.resources.OrionPowerConsentHost(runtime.interactivePower)
                 val report by runtime.health.collectAsState()
                 val sentinelEnabled by runtime.sentinelEnabled.collectAsState()
                 val personalizationEnabled by runtime.personalizationEnabled.collectAsState()
@@ -196,44 +196,19 @@ class MainActivity : ComponentActivity() {
                 var chatDraft by remember { mutableStateOf("") }
                 var sourcePhrase by remember { mutableStateOf<String?>(null) }
                 var startVoice by remember { mutableStateOf(false) }
-                LaunchedEffect(assistantTalkRequested) {
-                    if (assistantTalkRequested) {
-                        assistantTalkRequested = false
-                        startVoice = true
-                        open("Voz")
-                    }
-                }
                 var selectedId by rememberSaveable { mutableStateOf("") }
                 var selectedSection by rememberSaveable { mutableStateOf("") }
                 var receipt by remember { mutableStateOf<String?>(null) }
                 var recordSource by remember { mutableStateOf<String?>(null) }
-                var archive by remember { mutableStateOf<OrionArchivePage?>(null) }
                 val wantsArchive = destination == ORION_HOME || destination == "Arquivo" || destination == "Registro"
-                var reviews by remember { mutableStateOf<List<ArchiveReview>>(emptyList()) }
                 var reviewTarget by rememberSaveable { mutableStateOf<java.util.UUID?>(null) }
                 var archiveRevision by remember { mutableIntStateOf(0) }
+                val observedArchive = rememberOrionArchive(runtime, report.core.readiness.isStartupBarrierOpen,
+                    report.lastRecovery, wantsArchive, destination == "Arquivo", archiveRevision, tasks, timers, memories, reminders)
+                val archive = observedArchive.page
+                val reviews = observedArchive.reviews
                 var reviewId by rememberSaveable(route) { mutableStateOf<UUID?>(null) }
                 var reviewVersion by rememberSaveable(route) { mutableLongStateOf(-1L) }
-                LaunchedEffect(destination == "Arquivo", report.lastRecovery, report.core.readiness, archiveRevision) {
-                    if (destination == "Arquivo" && report.core.readiness.isStartupBarrierOpen) {
-                        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                            reviews = readArchiveReviews(tasks, timers, memories, reminders)
-                            kotlinx.coroutines.awaitCancellation()
-                        }
-                    } else reviews = emptyList()
-                }
-                LaunchedEffect(wantsArchive, report.lastRecovery, report.core.readiness, archiveRevision) {
-                    if (!wantsArchive || !report.core.readiness.isStartupBarrierOpen) {
-                        archive = null
-                        return@LaunchedEffect
-                    }
-                    lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                        try {
-                            archive = readOrionArchive(tasks, timers, memories, reminders)
-                            kotlinx.coroutines.awaitCancellation()
-                        } finally { archive = null }
-                    }
-                }
                 LaunchedEffect(route) {
                     if (destination != "Chat") reminderDialogue.clear()
                     if (!editor) { writtenDraft = null; sourcePhrase = null; reviewTarget = null }
@@ -265,7 +240,20 @@ class MainActivity : ComponentActivity() {
                 }
                 fun prepareDraft(text: String): Boolean {
                     if (chatController.state.value.busy) return false
-                    val draft = network.orion.app.chat.parseWrittenDraft(text, clock.wallNow(), ZoneId.systemDefault(), reminderDialogue) ?: return false
+                    val now = clock.wallNow()
+                    val zone = ZoneId.systemDefault()
+                    val lookup = network.orion.app.chat.OrionMeetingReminderQuestion.parse(text, now, zone)
+                    if (lookup != null) {
+                        if (!chatController.submitLocal(text) {
+                            val available = runtime.taskStartupBarrier.isOpen() && runtime.reminderKernel != null
+                            lookup.answer(if (available) reminders::find else null)
+                        }) return false
+                        reminderDialogue.clear()
+                        chatDraft = ""
+                        open("Chat")
+                        return true
+                    }
+                    val draft = network.orion.app.chat.parseWrittenDraft(text, now, zone, reminderDialogue) ?: return false
                     val section = when (draft) {
                         is network.orion.app.chat.OrionWrittenDraft.AskTime -> {
                             if (!chatController.showLocalReply(text, draft.question)) return false
@@ -275,6 +263,16 @@ class MainActivity : ComponentActivity() {
                         }
                         is network.orion.app.chat.OrionWrittenDraft.Timer -> "Timers"
                         is network.orion.app.chat.OrionWrittenDraft.Reminder -> {
+                            if (draft.automaticReminder != null) {
+                                if (!chatController.submitLocal(text) {
+                                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                                        runtime.scheduleForegroundReminder(draft.automaticReminder)
+                                    }
+                                }) return false
+                                chatDraft = ""
+                                open("Chat")
+                                return true
+                            }
                             if (!chatController.showLocalReply(text, draft.reviewMessage)) return false
                             "Lembretes"
                         }
@@ -322,7 +320,7 @@ class MainActivity : ComponentActivity() {
                             when (result) {
                                 network.orion.core.commands.tasks.TaskStatusResult.QUEUED -> present(existing())
                                 network.orion.core.commands.tasks.TaskStatusResult.REJECTED -> {
-                                    archive = readOrionArchive(tasks, timers, memories, reminders)
+                                    archiveRevision++
                                     archiveMessage = "A tarefa mudou. Confira o estado atual."
                                 }
                                 network.orion.core.commands.tasks.TaskStatusResult.UNAVAILABLE -> archiveMessage = "Não foi possível receber o pedido agora."
@@ -343,7 +341,7 @@ class MainActivity : ComponentActivity() {
                                 TaskOperationOutcome.QUEUED -> "Confirmação recebida. Aguardando o resultado."
                                 TaskOperationOutcome.UNAVAILABLE -> "O pedido está indisponível agora."
                             }
-                            archive = readOrionArchive(tasks, timers, memories, reminders)
+                            if (result == TaskOperationOutcome.REJECTED || result == TaskOperationOutcome.UNAVAILABLE) archiveRevision++
                         } finally { completing = false }
                     }
                 }
@@ -355,7 +353,6 @@ class MainActivity : ComponentActivity() {
                         try {
                             archiveMessage = decideArchiveReview(request, yes, tasks, timers, memories, reminders)
                             reviewId = null
-                            archiveRevision++
                         } catch (cancelled: kotlinx.coroutines.CancellationException) {
                             throw cancelled
                         } catch (_: Exception) {
@@ -405,7 +402,7 @@ class MainActivity : ComponentActivity() {
                 }
                 if (destination == ORION_HOME) {
                     var historyLimit by rememberSaveable { mutableIntStateOf(40) }
-                    val entries = archive?.records
+                    val entries = archive?.takeIf { it.records.isNotEmpty() || it.isLoaded("Tudo") && it.unavailable.isEmpty() }?.records
                     val visibleHistory = remember(entries, historyLimit) { entries?.take(historyLimit)?.map { it.entry } }
                     val ambient = if (BuildConfig.ORION_AMBIENT_QUALIFICATION) orionAmbientStatus(this@MainActivity) else null
                     HomeScreen(
@@ -415,9 +412,11 @@ class MainActivity : ComponentActivity() {
                         onEntry = ::select, onLoadMore = if (entries != null && entries.size > historyLimit) ({ historyLimit += 40 }) else null,
                         microphoneStatus = when (ambient) {
                             network.orion.voice.service.OrionAmbientListeningState.CAPTURING -> "Escuta ambiental ativa"
-                            network.orion.voice.service.OrionAmbientListeningState.SILENCED -> "Microfone silenciado pelo Android"
-                            else -> "Microfone desligado"
+                            network.orion.voice.service.OrionAmbientListeningState.PAUSED -> "Escuta ambiental pausada"
+                            null -> "Microfone desligado"
+                            else -> ambient.label()
                         },
+                        onReviewAmbientReminder = ambientDraft?.let { { open("ferramentas/Lembretes") } },
                     )
                 } else Scaffold(
                     modifier = entrance.fillMaxSize().then(if (ownsViewport) Modifier else Modifier.imePadding()),
@@ -460,10 +459,11 @@ class MainActivity : ComponentActivity() {
                                             reviewId = review.actionId.takeUnless { it == reviewId && reviewVersion == review.version }
                                             reviewVersion = review.version
                                         }
-                                    }, taskChoice, completing, ::resolveCompletion, ::refreshArchive, pendingReview, ::resolveReview)
+                                    }, taskChoice, completing, ::resolveCompletion, ::refreshArchive, pendingReview, ::resolveReview,
+                                    reviewsUnavailable = observedArchive.reviewsUnavailable)
                                 "Registro" -> OrionArchiveDetail(archive?.records?.find { it.entry.id == selectedId && it.entry.destination == selectedSection },
-                                    archive == null, ::open, { open(ORION_HOME) }, tasks, timers, reminders, memories,
-                                    refresh = { archive = readOrionArchive(tasks, timers, memories, reminders) },
+                                    archive?.isLoaded(selectedSection) != true, ::open, { open(ORION_HOME) }, tasks, timers, reminders, memories,
+                                    refresh = { archiveRevision++ },
                                     receipt = receipt, sourcePhrase = recordSource,
                                     today = clock.wallNow().atZone(ZoneId.systemDefault()).toLocalDate())
                                 "Lembretes" -> key(route) { RemindersScreen(reminders, report.lastRecovery, deliveryAlerts,
@@ -514,6 +514,10 @@ class MainActivity : ComponentActivity() {
                                     lifecycle, runtime.voiceTranscriptPreview, runtime::refreshVoiceHealth, reminders,
                                     openTasks = { open("Tarefas") },
                                     openReminders = { open("Lembretes") },
+                                    openMemoryDraft = { draft ->
+                                        writtenDraft = draft
+                                        open("criar/Memórias")
+                                    },
                                     openHistory = { open(ORION_TRANSCRIPT_HISTORY) },
                                     openWriting = { transcript, dialogue ->
                                         reminderDialogue = dialogue
@@ -579,8 +583,19 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                OpeningBatteryNotice(batteryNotice)
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        batteryNotice.open()
+    }
+
+    override fun onStop() {
+        if (!isChangingConfigurations) batteryNotice.leave()
+        super.onStop()
     }
 
     override fun onResume() {
@@ -615,12 +630,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         if (intent.getBooleanExtra(OrionSentinelOpenActivity.OPEN_TASKS, false)) tasksNavigation++
-        if (isAssistantTalkRequest(intent)) assistantTalkRequested = true
     }
-
-    private fun isAssistantTalkRequest(intent: Intent) =
-        intent.component?.className == network.orion.voice.ipc.OrionPowerNotice.ASSISTANT_TALK_COMPONENT &&
-            intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
 
     override fun onPause() {
         deliveryAlerts.onResumed(false)

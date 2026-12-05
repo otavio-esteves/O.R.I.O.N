@@ -101,7 +101,7 @@ internal class OrionCortexRuntimeOwner(
     private val requestHistory = OrionInferenceRequestLedger()
     private val cycleScope = cycleObservations.isolatedCycle { Any() }
     private fun checkResources(id: String, context: Int, workerThreads: Int, tokens: Int,
-        approval: network.orion.core.resources.OrionPowerChoice?): network.orion.core.resources.OrionResourceDecision =
+        interactive: Boolean): network.orion.core.resources.OrionResourceDecision =
         synchronized(resourceMonitor) {
             val cycleClient = client
             val cycleCallback = cycleObservations.isolatedCycle {
@@ -112,9 +112,8 @@ internal class OrionCortexRuntimeOwner(
             } else null
             observation = snapshot?.observation
             val policy = checkNotNull(governor)
-            val decision = if (approval == null) policy.evaluate() else policy.evaluateInteractive(approval)
+            val decision = if (interactive) policy.evaluateInteractive() else policy.evaluate()
             if (cachedAiRssLimitKiB != null) {
-                OrionS21CortexPreview.reportResource(decision.block)
                 val trusted = byId[id]
                 if (trusted != null && snapshot != null) OrionS21CortexPreview.reportMemory(
                     cycleClient?.hasLoadedModel(id) == true, trusted, snapshot.observation, decision.block)
@@ -147,9 +146,7 @@ internal class OrionCortexRuntimeOwner(
         observation = snapshot.observation
         val resource = governor?.evaluate()?.block
         val restartBlock = restart?.evaluate(snapshot.aiExitHistory)?.block
-        if (restartBlock != null) OrionS21CortexPreview.reportRestart(restartBlock)
         val governorCooling = resource == OrionResourceBlock.MEMORY_EXIT || resource == OrionResourceBlock.RESOURCE_EXIT
-        if (restartBlock == null && governorCooling) OrionS21CortexPreview.reportResource(resource)
         restartBlock == OrionRestartBlock.COOLDOWN || (restartBlock == null && governorCooling)
     }
 
@@ -313,13 +310,12 @@ internal class OrionCortexRuntimeOwner(
         runOwned(modelId, request, contextTokens, threads, onChunks, null)
 
     suspend fun runInteractive(modelId: String, request: OrionInferenceRequest, contextTokens: Int, threads: Int,
-        approval: network.orion.core.resources.OrionPowerChoice, askForPower: suspend () -> network.orion.core.resources.OrionPowerChoice?, onChunks: (List<OrionInferenceChunk>) -> Unit): OrionCortexRunResult =
-        runOwned(modelId, request, contextTokens, threads, onChunks, null, approval = approval, askForPower = askForPower)
+        onChunks: (List<OrionInferenceChunk>) -> Unit): OrionCortexRunResult =
+        runOwned(modelId, request, contextTokens, threads, onChunks, null, interactive = true)
 
     private suspend fun runOwned(modelId: String, request: OrionInferenceRequest, contextTokens: Int, threads: Int,
         onChunks: (List<OrionInferenceChunk>) -> Unit, cycle: OrionCortexCycleToken?,
-        runtimeCapture: OrionCortexRuntimeCaptureSession? = null, approval: network.orion.core.resources.OrionPowerChoice? = null,
-        askForPower: (suspend () -> network.orion.core.resources.OrionPowerChoice?)? = null): OrionCortexRunResult = withContext(Dispatchers.IO) {
+        runtimeCapture: OrionCortexRuntimeCaptureSession? = null, interactive: Boolean = false): OrionCortexRunResult = withContext(Dispatchers.IO) {
         fun unavailable(reason: OrionCortexUnavailable): OrionCortexRunResult.Unavailable {
             cycleObservations.isolatedCycle(cycle) { it.noAttempt(cycle) }
             return OrionCortexRunResult.Unavailable(reason)
@@ -386,7 +382,7 @@ internal class OrionCortexRuntimeOwner(
                 if (!coreReady()) return@withContext unavailable(OrionCortexUnavailable.CORE_NOT_READY)
                 val ownedClient = synchronized(monitor) {
                     if (closed) null else client ?: OrionCortexClient(app, clock,
-                        resources = { id, context, threads, tokens -> checkResources(id, context, threads, tokens, null) },
+                        resources = { id, context, threads, tokens -> checkResources(id, context, threads, tokens, interactive = false) },
                         restart = {
                             val cycleClient = client
                             val cycleCallback = cycleObservations.isolatedCycle {
@@ -396,7 +392,6 @@ internal class OrionCortexRuntimeOwner(
                             val snapshot = if (coreReady() && discoverInventory() != null)
                                 observer?.observe(null, 1, 32, 1) else null
                             val decision = guard.evaluate(snapshot?.aiExitHistory)
-                            if (cachedAiRssLimitKiB != null) OrionS21CortexPreview.reportRestart(decision.block)
                             if (cycleCallback != null) cycleObservations.isolatedCycle(cycleCallback.token) {
                                 it.restart(cycleCallback, cycleClient?.cycleEndpoint(cycleCallback), snapshot, decision)
                             }
@@ -408,10 +403,9 @@ internal class OrionCortexRuntimeOwner(
                     selected.sha256, selected.sizeBytes, request.requestId, request.deadline, timing?.maximumObservationAgeMillis,
                     contextTokens, threads, request.maxTokens, originalInventory)
                 var admissionBlock: OrionCortexAdmissionBlock? = null
-                var choice = approval
                 // Ambient recognition can still be decoding or keeping its model warm when a typed
                 // turn arrives. Wait before dispatch so both resource samples are taken after handoff.
-                val waitForWorkspace: (suspend () -> Boolean)? = if (approval != null && voiceMemory != null) {
+                val waitForWorkspace: (suspend () -> Boolean)? = if (interactive && voiceMemory != null) {
                     suspend {
                         awaitNativeWorkWindow({
                             checkRequest()
@@ -421,13 +415,9 @@ internal class OrionCortexRuntimeOwner(
                 } else null
                 if (waitForWorkspace != null && !waitForWorkspace()) return@withContext unavailable(OrionCortexUnavailable.NATIVE_WORK_BUSY)
                 suspend fun checkThisTurn(id: String, ctx: Int, workers: Int, tokens: Int): network.orion.core.resources.OrionResourceDecision {
-                    val first = if (voiceMemory != null && !ownedClient.hasLoadedModel(id) && approval != null)
-                        awaitVoiceMemoryRelease({ checkRequest(); checkResources(id, ctx, workers, tokens, choice) }) { it.block }
-                    else checkResources(id, ctx, workers, tokens, choice)
-                    if (choice != network.orion.core.resources.OrionPowerChoice.NO_WARNING || askForPower == null ||
-                        first.block !in setOf(OrionResourceBlock.BATTERY, OrionResourceBlock.THERMAL, OrionResourceBlock.POWER_SAVER)) return first
-                    choice = askForPower() ?: return first
-                    return checkResources(id, ctx, workers, tokens, choice)
+                    return if (interactive && voiceMemory != null && !ownedClient.hasLoadedModel(id))
+                        awaitVoiceMemoryRelease({ checkRequest(); checkResources(id, ctx, workers, tokens, interactive) }) { it.block }
+                    else checkResources(id, ctx, workers, tokens, interactive)
                 }
                 val status = ownedClient.runInference(checkNotNull(selected), it, request, contextTokens, threads,
                     cycle, runtimeCapture, onChunks, ::checkThisTurn, waitForWorkspace) { block -> admissionBlock = block }

@@ -4,6 +4,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.nio.ByteBuffer
+import java.nio.CharBuffer
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
@@ -40,6 +41,10 @@ class OrionGgufValidator : OrionModelFileValidator {
     private class Parser(private val input: InputStream, private val fileSize: Long) {
         private var values = 0L
         private val buffer = ByteArray(64 * 1024)
+        private val bufferView = ByteBuffer.wrap(buffer)
+        private val utf8 = Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+        private val discardedText = CharBuffer.allocate(1024)
         private var bufferPosition = 0
         private var bufferSize = 0
         private var position = 0L
@@ -101,6 +106,7 @@ class OrionGgufValidator : OrionModelFileValidator {
                 require(start >= previousEnd && end <= dataBytes)
                 previousEnd = end
             }
+            budget(0)
             return OrionGgufMetadata(architecture, context.toInt(), tensors, alignment, types)
         }
 
@@ -115,7 +121,7 @@ class OrionGgufValidator : OrionModelFileValidator {
                 5 -> u32().toInt().toLong()
                 6 -> { require(Float.fromBits(u32().toInt()).isFinite()); null }
                 7 -> byte().also { require(it == 0 || it == 1) }.toLong()
-                8 -> string(MAX_STRING_BYTES)
+                8 -> readString(MAX_STRING_BYTES, retain = depth == 0)
                 9 -> {
                     require(depth < MAX_ARRAY_DEPTH)
                     val element = u32().also { require(it in 0..12) }.toInt()
@@ -131,21 +137,53 @@ class OrionGgufValidator : OrionModelFileValidator {
             }
         }
 
-        private fun string(maximumBytes: Int): String {
+        private fun string(maximumBytes: Int): String = checkNotNull(readString(maximumBytes, retain = true))
+
+        private fun readString(maximumBytes: Int, retain: Boolean): String? {
             val size = u64().also { require(it <= maximumBytes) }.toInt()
             budget(size.toLong())
-            val bytes = ByteArray(size) { byte().toByte() }
-            return Charsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT).decode(ByteBuffer.wrap(bytes)).toString()
+            val bytes = if (size <= bufferSize - bufferPosition) {
+                bufferView.clear()
+                bufferView.position(bufferPosition)
+                bufferPosition += size
+                position += size
+                bufferView.limit(bufferPosition)
+                bufferView
+            } else {
+                val copy = ByteArray(size)
+                var offset = 0
+                while (offset < size) {
+                    if (bufferPosition == bufferSize) refill()
+                    val count = minOf(size - offset, bufferSize - bufferPosition)
+                    buffer.copyInto(copy, offset, bufferPosition, bufferPosition + count)
+                    offset += count
+                    position += count
+                    bufferPosition += count
+                }
+                ByteBuffer.wrap(copy)
+            }
+            if (retain) return utf8.decode(bytes).toString()
+            // Vocabulary and merge entries need strict validation, but their decoded text is never used.
+            utf8.reset()
+            do {
+                discardedText.clear()
+                val result = utf8.decode(bytes, discardedText, true)
+                if (result.isError) result.throwException()
+            } while (result.isOverflow)
+            return null
+        }
+
+        private fun refill() {
+            budget(1)
+            // Every byte in the window fits both limits; numeric fields can consume it directly.
+            val available = minOf(buffer.size.toLong(), fileSize - position, MAX_HEADER_BYTES - position).toInt()
+            bufferSize = input.read(buffer, 0, available)
+            bufferPosition = 0
+            require(bufferSize in 1..available)
         }
 
         private fun byte(): Int {
-            budget(1)
-            if (bufferPosition == bufferSize) {
-                bufferSize = input.read(buffer)
-                bufferPosition = 0
-                require(bufferSize > 0)
-            }
+            if (bufferPosition == bufferSize) refill()
             position++
             return buffer[bufferPosition++].toInt() and 255
         }
