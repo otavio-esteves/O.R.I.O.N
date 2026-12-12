@@ -3,11 +3,18 @@ import re
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
+QUALIFICATION_ONLY = {
+    'network.orion.app.chat.OrionChatScreenTest': {'afterWorkNoticeFiresOnceWithThePhysicalScreenOff'},
+    'network.orion.app.reminderdelivery.OrionReminderDeliveryPipelineTest': {'recordedFourThirtyMeetingPersistsInTheFalarSession'},
+}
+
 SELECTED = {
     'network.orion.app.chat.OrionChatScreenTest': {
         'actualChatFastPathsAndDurableExactConfirmationWorkWithoutCortex',
         'rejectedTaskDraftRemainsEditableAndCanBeCorrected',
-        'afterWorkErrandAsksForTheTimeAndOpensSpokenAlertSetupForTheConfirmedReminder',
+        'afterWorkErrandAsksForTimeAndSchedulesInChat',
+        'colloquialMeetingInChatAsksForItsPeriodAndShowsTheSavedNotice',
+        'rememberingAPreferenceOpensTheEditorAndPersistsOnlyAfterConfirmation',
     },
     'network.orion.app.chat.OrionChatInputScreenTest': {
         'anExampleFillsAnEditableDraftAndWaitsForSend',
@@ -136,6 +143,15 @@ F9_SELECTED = {
         'requiresCompletedPlaybackToReportSuccess',
     },
     'network.orion.app.reminderdelivery.OrionReminderDeliveryPipelineTest': {
+        'foregroundWorkdayNoticeSurvivesReopenAndDeliversOnce',
+        'declaredMeetingCreatesOneDurableNoticeAndDeliversAtElevenTwenty',
+        'legacyForegroundTitleRequiresTheBoundNoticeAndExactEncryptedTitle',
+        'halfPastNoonPersistsAndDeliversOnceAcrossVoiceTurns',
+        'colloquialHalfPastTwoPersistsAndDeliversOnceAcrossVoiceTurns',
+        'malformedSpokenClockNeedsRepairAndOwnershipBeforeSaving',
+        'normalizedSpokenClockConfirmsTheAfternoonMeetingBeforeSaving',
+        'declaredFourThirtyMeetingBypassesConversationAndPersistsInOneVoiceTurn',
+        'impersonalHalfPastTwoNeedsSpokenOwnershipBeforePersistingTheNotice',
         'confirmedMeetingAndErrandAreSpokenOnceAtTheirTime',
         'secondAlarmCanCompleteWhileMaintenanceAwaitsSpeech',
         'unavailableAudioQuietHoursAndLateArrivalFallBackToText',
@@ -183,6 +199,8 @@ F9_SELECTED = {
         'partialNeverEnqueuesAndRecoveryProcessesFinalOnlyOnce',
     },
     'network.orion.app.voice.OrionForegroundConversationTest': {
+        'aSingleSpokenRequestListensForItsMissingTimeThenStops',
+        'memoryReviewStaysWithTheFinalTurnUntilTheUserOpensIt',
         'aBoundServiceThatNeverOpensTheMicrophoneReleasesTheTurnForRetry',
         'explicitCaptureWaitsForDelayedWindowFocusButCannotStartAfterTheScreenStops',
         'permissionDialogFocusCanReturnAfterListeningWithoutASecondCapture',

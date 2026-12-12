@@ -21,7 +21,8 @@ typealias MemoryOrigin = OrionMemoryOrigin
 typealias MemoryStatus = OrionMemoryStatus
 
 /** F2 persistence records. Content is encrypted, never indexed; business Skills are deferred to F3. */
-@Entity(tableName = "orion_tasks", indices = [Index(value = ["status", "updatedAt"]), Index(value = ["status", "createdAt"])])
+@Entity(tableName = "orion_tasks", indices = [Index(value = ["status", "updatedAt"]), Index(value = ["status", "createdAt"]),
+    Index(value = ["createdAt", "taskId"], orders = [Index.Order.DESC, Index.Order.ASC])])
 data class TaskEntity(
     @PrimaryKey val taskId: String,
     val contentEnvelope: ByteArray,
@@ -34,7 +35,8 @@ data class TaskEntity(
     override fun toString(): String = "TaskEntity(<redacted>)"
 }
 
-@Entity(tableName = "orion_reminders", indices = [Index(value = ["status", "scheduledAt"])])
+@Entity(tableName = "orion_reminders", indices = [Index(value = ["status", "scheduledAt"]),
+    Index(value = ["createdAt", "reminderId"], orders = [Index.Order.DESC, Index.Order.ASC])])
 data class ReminderEntity(
     @PrimaryKey val reminderId: String,
     val contentEnvelope: ByteArray,
@@ -65,7 +67,8 @@ data class ReminderEntity(
     override fun toString(): String = "ReminderEntity(<redacted>)"
 }
 
-@Entity(tableName = "orion_memories", indices = [Index(value = ["status", "updatedAt"])])
+@Entity(tableName = "orion_memories", indices = [Index(value = ["status", "updatedAt"]),
+    Index(value = ["createdAt", "memoryId"], orders = [Index.Order.DESC, Index.Order.ASC])])
 data class MemoryEntity(
     @PrimaryKey val memoryId: String,
     val contentEnvelope: ByteArray,

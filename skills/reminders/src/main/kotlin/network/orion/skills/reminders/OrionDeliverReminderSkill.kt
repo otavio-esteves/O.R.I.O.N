@@ -6,6 +6,8 @@ import network.orion.core.model.OrionIntent
 import network.orion.core.skills.metadata.SkillDescriptor
 import network.orion.core.skills.metadata.reminders.OrionDeliverReminderDescriptor
 import network.orion.core.skills.metadata.reminders.OrionSpokenReminderDescriptor
+import network.orion.core.skills.metadata.reminders.OrionMeetingReminderDescriptor
+import network.orion.core.skills.metadata.reminders.OrionWorkdayReminderDescriptor
 import network.orion.core.skills.metadata.reminders.OrionAmbientReminderDescriptor
 import network.orion.skills.api.*
 
@@ -35,7 +37,7 @@ class OrionDeliverReminderSkill(
 ) : OrionSkill {
     init {
         require(descriptor in setOf(OrionDeliverReminderDescriptor.value, OrionSpokenReminderDescriptor.value,
-            OrionAmbientReminderDescriptor.value))
+            OrionAmbientReminderDescriptor.value, OrionWorkdayReminderDescriptor.value, OrionMeetingReminderDescriptor.value))
     }
     override fun canHandle(intent: OrionIntent<*>) = intent.intentType == descriptor.name && intent.arguments is ValidatedReminderDelivery
     fun executeOwned(intent: OrionIntent<*>, context: SkillContext): ReminderDeliveryEffectResult =

@@ -44,9 +44,11 @@ internal class OrionReminderDeliveryPipeline(
     val actions = OrionActionStore(db, encryption, clock)
     private val handoffs = OrionReminderAuthorizationHandoffs(db, barrier, onAuthorized)
     private val owner = OrionReminderDeliveryAdmissions(role, barrier, presence) { available() && storageAvailable() }
+    val automaticReminder = OrionForegroundReminder(db, encryption, clock, barrier, readiness, storageAvailable,
+        owner::replayAllowed, ::available, handoffs)
     private val series = OrionReminderSeriesPipeline(db, encryption, clock, barrier, owner, actions, readiness, storageAvailable, onAuthorized)
     val seriesIngress get() = series.ingress
-    private val reminders = OrionReminderQuery(db, encryption, clock)
+    private val reminders = OrionReminderQuery(db, encryption, clock) { OrionForegroundNotice.legacyTitle(it, actions) }
     private fun speechFor(id: UUID): String? {
         val row = reminders.find(id) ?: return null
         val title = row.title ?: return null
@@ -100,7 +102,8 @@ internal class OrionReminderDeliveryPipeline(
         require(limit in 1..100)
         return try {
             val first = ingress.drain(limit)
-            first + if (first < limit) seriesIngress.drain(limit - first) else 0
+            val second = if (first < limit) seriesIngress.drain(limit - first) else 0
+            first + second + if (first + second < limit) automaticReminder.ingress.drain(limit - first - second) else 0
         } finally {
             flushAuthorized()
         }

@@ -3,10 +3,11 @@ package network.orion.core.queries.timers
 import java.time.Instant
 import java.util.Collections
 import java.util.UUID
+import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.Query
 
 /** Query never writes expiry, drains ingress, or schedules delivery. */
-data class GetTimers(val after: UUID? = null, val limit: Int = 50) : Query<TimerPage> {
+data class GetTimers(val after: OrionRecordCursor? = null, val limit: Int = 50) : Query<TimerPage> {
     init { require(limit in 1..100) }
 }
 data class GetTimerStatus(val timerId: UUID) : Query<TimerSummary?>
@@ -24,9 +25,14 @@ class TimerSummary(val timerId: UUID, val title: String?, val state: TimerState,
     }
     override fun toString() = "TimerSummary(<redacted>)"
 }
-class TimerPage(items: List<TimerSummary>, val next: UUID?) {
+class TimerPage(items: List<TimerSummary>, val next: OrionRecordCursor?) {
     val items: List<TimerSummary> = Collections.unmodifiableList(ArrayList(items))
-    init { require(items.size <= 100); require(next == null || items.lastOrNull()?.timerId == next) }
+    init {
+        require(items.size <= 100)
+        require(next == null || items.lastOrNull()?.let {
+            it.timerId == next.id && it.createdAt?.toEpochMilli() == next.createdAtMillis
+        } == true)
+    }
     override fun toString() = "TimerPage(<redacted>)"
 }
 fun interface TimerQuery { fun get(request: GetTimers): TimerPage }

@@ -5,6 +5,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.UUID
 import network.orion.core.commands.tasks.*
+import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.tasks.*
 import network.orion.core.security.*
 import network.orion.data.database.OrionDatabase
@@ -13,9 +14,11 @@ import org.json.JSONObject
 /** MAIN-only read adapter. Legacy opaque/corrupt content stays explicitly unreadable. */
 class OrionTaskQuery(private val database: OrionDatabase, private val encryption: OrionFieldEncryption) : TaskQuery {
     override fun get(request: GetTasks): TaskPage {
-        val rows = database.tasks().page(request.after?.toString(), request.limit + 1)
+        val after = request.after
+        val rows = database.tasks().page(after?.createdAtMillis ?: Long.MAX_VALUE, after?.id?.toString(), request.limit + 1)
         val selected = rows.take(request.limit).map(::select)
-        return TaskPage(selected, if (rows.size > request.limit) selected.last().taskId else null)
+        val next = if (rows.size > request.limit) OrionRecordCursor(rows[request.limit - 1].createdAt, selected.last().taskId) else null
+        return TaskPage(selected, next)
     }
 
     fun find(id: UUID): TaskSummary? = database.tasks().find(id.toString())?.let(::select)

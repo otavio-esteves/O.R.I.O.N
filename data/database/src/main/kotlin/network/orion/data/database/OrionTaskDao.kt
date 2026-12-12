@@ -12,8 +12,10 @@ abstract class OrionTaskDao {
     @Query("SELECT count(*) FROM orion_tasks WHERE status = 'OPEN' AND sensitivity IN ('PUBLIC', 'PERSONAL')")
     abstract fun openVoiceTaskCount(): Int
 
-    @Query("SELECT * FROM orion_tasks WHERE (:after IS NULL OR taskId > :after) ORDER BY taskId LIMIT :limit")
-    abstract fun page(after: String?, limit: Int): List<TaskEntity>
+    @Query("""SELECT * FROM orion_tasks WHERE createdAt <= :before
+        AND (:afterId IS NULL OR createdAt < :before OR taskId > :afterId)
+        ORDER BY createdAt DESC, taskId ASC LIMIT :limit""")
+    abstract fun page(before: Long, afterId: String?, limit: Int): List<TaskEntity>
 
     @Query("SELECT * FROM orion_tasks WHERE taskId = :id")
     abstract fun find(id: String): TaskEntity?

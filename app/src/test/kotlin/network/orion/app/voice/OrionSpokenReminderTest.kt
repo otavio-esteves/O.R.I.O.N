@@ -1,12 +1,168 @@
 package network.orion.app.voice
 
+import java.time.Instant
+import java.time.ZoneId
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.TestTimeSource
+import network.orion.app.chat.OrionWrittenDraft
+import network.orion.app.chat.parseWrittenDraft
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class OrionSpokenReminderTest {
+    private val now = Instant.parse("2026-12-04T14:00:00Z")
+    private val zone = ZoneId.of("America/Sao_Paulo")
+
+    @Test fun naturalRequestsKeepTheirTitleAndPrepareOnlyAReview() {
+        for (text in listOf("Me lembra de pagar a conta amanhã às 9h.", "Coloque um lembrete para pagar a conta amanhã às nove.",
+            "Quero um lembrete para pagar a conta amanhã às 09:00.")) {
+            val draft = parseWrittenDraft(text, now, zone) as OrionWrittenDraft.Reminder
+            assertEquals(text, "pagar a conta", draft.title)
+            assertEquals(text, Instant.parse("2026-12-05T12:00:00Z"), draft.civilTime?.toInstant())
+            assertNull(draft.automaticReminder)
+        }
+        val spoken = OrionReminderDialogue().interpretSpoken("Coloque um lembrete para pagar a conta daqui a dez minutos.", now, zone)
+            as OrionSpokenReminder
+        assertEquals("pagar a conta", spoken.title)
+        assertEquals(10L, spoken.afterMinutes)
+    }
+
+    @Test fun theReminderKeywordAndTheMissingTimeKeepOnlyTheCurrentRequest() {
+        val time = TestTimeSource()
+        val dialogue = OrionReminderDialogue(time)
+        fun say(text: String) = dialogue.interpretSpoken(text, now, zone)
+        assertTrue(say("Lembrete.") is OrionReminderQuestion)
+        assertTrue(say("Órion, lembrete?") is OrionReminderQuestion)
+        assertTrue(say("Ligar para Ana amanhã.") is OrionReminderQuestion)
+        val reminder = say("Às nove.") as OrionSpokenReminder
+        assertEquals("Ligar para Ana", reminder.title)
+        assertEquals(Instant.parse("2026-12-05T12:00:00Z"), reminder.civilTime?.toInstant())
+        assertNull(reminder.automaticReminder)
+        assertNull(say("Às nove."))
+        val request = "Quero um lembrete para ligar para Ana."
+        assertTrue(say(request) is OrionReminderQuestion)
+        assertEquals(15L, (say("Daqui a quinze minutos.") as OrionSpokenReminder).afterMinutes)
+        assertTrue(say(request) is OrionReminderQuestion)
+        time += 5.minutes
+        assertNull(say("Às nove."))
+        for (unrelated in listOf("Como está a bateria?", "Deixa pra lá.")) {
+            say(request)
+            assertNull(say(unrelated))
+            assertNull(say("Às nove."))
+        }
+        for (phrase in listOf("Não quero um lembrete para pagar a conta.", "Ela quer um lembrete para pagar a conta.",
+            "Se eu quiser um lembrete para pagar a conta.", "Ele disse: coloque um lembrete para ligar.",
+            "Quero um lembrete para ligar amanhã às 9h ou às 11h.")) assertNull(phrase, say(phrase))
+    }
+
+    @Test fun theIsolatedMisheardKeywordNeedsSpokenAssentBeforeAskingForDetails() {
+        val time = TestTimeSource()
+        val dialogue = OrionReminderDialogue(time)
+        fun say(text: String) = dialogue.interpretSpoken(text, now, zone)
+        for (word in listOf("Embridge.", "Enbridge?", "Tem bridge.", "Orion, Embridge.")) {
+            assertEquals("Você quis dizer “lembrete”?", (say(word) as OrionReminderQuestion).question)
+            assertTrue(say("Sim.") is OrionReminderDetails)
+            val draft = say("Ligar para Ana amanhã às nove.") as OrionSpokenReminder
+            assertEquals("Ligar para Ana", draft.title)
+            assertNull(draft.automaticReminder)
+        }
+        say("Embridge")
+        assertTrue(say("Não.") is OrionReminderDeclined)
+        assertNull(say("Sim."))
+        say("Embridge")
+        assertNull(say("Quero saber sobre a Enbridge."))
+        assertNull(say("Sim."))
+        say("Embridge")
+        time += 5.minutes
+        assertNull(say("Sim."))
+        assertNull(say("A Enbridge é uma empresa?"))
+        assertNull(parseWrittenDraft("Enbridge", now, zone))
+    }
+
+    @Test fun aMisheardRequestedReminderKeepsTheOriginalTitleAndCivilDateForSpokenReview() {
+        val time = TestTimeSource()
+        val dialogue = OrionReminderDialogue(time)
+        val heard = Instant.parse("2026-12-05T02:59:30Z") // 23:59 in São Paulo
+        val answer = heard.plusSeconds(50)
+        val phrase = "Orion, crie um embridge para pagar a conta amanhã às nove."
+        fun ask() = dialogue.interpretSpoken(phrase, heard, zone) as OrionReminderQuestion
+        fun yes(at: Instant = answer, inZone: ZoneId = zone) = dialogue.interpretSpoken("Sim.", at, inZone)
+        val confirmation = ask().question
+        assertTrue(confirmation.contains("pagar a conta") && confirmation.contains("05/12") && confirmation.contains("09:00"))
+        val draft = yes() as OrionSpokenReminder
+        assertEquals("pagar a conta", draft.title)
+        assertEquals(Instant.parse("2026-12-05T12:00:00Z"), draft.civilTime?.toInstant())
+        assertNull(draft.automaticReminder)
+        assertNull(yes())
+        ask()
+        assertTrue(dialogue.interpretSpoken("Não.", answer, zone) is OrionReminderDeclined)
+        assertNull(yes())
+        ask()
+        assertNull(dialogue.interpretSpoken("Como está a bateria?", answer, zone))
+        assertNull(yes())
+        ask()
+        assertNull(yes(inZone = ZoneId.of("UTC")))
+        ask()
+        assertNull(yes(heard.minusSeconds(1)))
+        ask()
+        assertNull(yes(Instant.parse("2026-12-05T12:00:00Z")))
+        ask()
+        time += 5.minutes
+        assertNull(yes())
+        assertNull(dialogue.interpret(phrase, heard, zone))
+        assertNull(dialogue.interpretSpoken("Não crie um embridge para pagar a conta amanhã às nove.", heard, zone))
+        val company = dialogue.interpretSpoken("Crie um lembrete para ligar para Enbridge amanhã às nove.", heard, zone) as OrionSpokenReminder
+        assertEquals("ligar para Enbridge", company.title)
+    }
+
+    @Test fun aNamedSubjectWithATimeAnswersTheKeywordWithoutBecomingAPersonalMeetingDeclaration() {
+        val dialogue = OrionReminderDialogue()
+        fun ask(text: String) = dialogue.interpretSpoken(text, now, zone)
+        for ((answer, title, due) in listOf(
+            Triple("Uma reunião meio dia e meia.", "Uma reunião", "2026-12-04T15:30:00Z"),
+            Triple("Dentista amanhã às nove.", "Dentista", "2026-12-05T12:00:00Z"),
+        )) {
+            ask("Lembrete.")
+            val draft = ask(answer) as OrionSpokenReminder
+            assertEquals(title, draft.title)
+            assertEquals(Instant.parse(due), draft.civilTime?.toInstant())
+            assertNull(draft.automaticReminder)
+        }
+        for (other in listOf("Criar uma tarefa para pagar a conta.", "Anotar que gosto de café.",
+            "Não amanhã às nove.", "Ela tem dentista amanhã às nove.", "Talvez amanhã às nove.",
+            "Dentista amanhã às nove ou às dez.")) {
+            ask("Lembrete")
+            assertNull(other, ask(other))
+            assertNull(ask("Às nove."))
+        }
+    }
+
+    @Test fun recognizesSpokenRelativeDeadlinesBeforeOrAfterTheReminderTitle() {
+        val dialogue = OrionReminderDialogue()
+        val now = Instant.parse("2026-11-29T13:00:00Z")
+        val zone = ZoneId.of("America/Sao_Paulo")
+        for (phrase in listOf(
+            "Me lembra de ligar para a Ana daqui a dez minutos.",
+            "Me lembre daqui a dez minutos de ligar para a Ana.",
+            "Crie um lembrete daqui a 10 minutos para ligar para a Ana.",
+        )) {
+            val draft = dialogue.interpretSpoken(phrase, now, zone) as? OrionSpokenReminder
+            assertEquals(phrase, "ligar para a Ana", draft?.title)
+            assertEquals(phrase, 10L, draft?.afterMinutes)
+        }
+        for (phrase in listOf("Não me lembre daqui a dez minutos de ligar.",
+            "Me lembre daqui a 0 minutos de ligar.",
+            "Me lembre de ligar daqui a cinco minutos ou daqui a dez minutos.",
+            "Me lembre daqui a dez minutos de ligar ou daqui a vinte minutos.")) {
+            assertNull(phrase, dialogue.interpretSpoken(phrase, now, zone))
+        }
+    }
+
     @Test fun acceptsAnExplicitRequestWithAValueInMinutes() {
         val reminder = OrionSpokenReminder.parse("Me lembre de ligar para Ana em 10 minutos.")
+        assertEquals("ligar para Ana", OrionSpokenReminder.parse("Me lembre de ligar para Ana em 10 minutos?")?.title)
         assertEquals("ligar para Ana", reminder?.title)
         assertEquals(10L, reminder?.afterMinutes)
     }

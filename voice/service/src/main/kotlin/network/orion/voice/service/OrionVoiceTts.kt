@@ -6,52 +6,88 @@ import android.media.AudioAttributes
 import android.os.Bundle
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
-import kotlinx.coroutines.CancellationException
+import java.util.Locale
+import kotlin.time.TimeSource
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
+import network.orion.voice.ipc.OrionReminderSpeechProtocol as Speech
 
-/** Plays bundled Portuguese replies and uses local Android synthesis for other text. */
-internal suspend fun speakOrionPlatformVoiceReply(context: Context, text: String, sessionId: String) {
-    if (playOrionBundledVoiceReply(context, text)) return
-    val engines = context.packageManager.queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0)
-        .map { it.serviceInfo.packageName }.distinct()
-    for (engine in (listOf<String?>(null) + engines).take(3)) {
-        val handled = try { speakWithLocalEngine(context, text, sessionId, engine) }
-        catch (cancelled: CancellationException) { throw cancelled }
-        catch (_: RuntimeException) { false }
-        if (handled) return
+internal data class OrionTtsVoice(val name: String, val locale: Locale, val quality: Int, val availableOffline: Boolean)
+
+internal fun orionPortugueseVoice(voices: List<OrionTtsVoice>, preferred: String?): String? =
+    voices.filter { it.availableOffline && it.locale.language == "pt" }.sortedWith(
+        compareByDescending<OrionTtsVoice> { it.locale.country == "BR" }
+            .thenByDescending { it.name == preferred }
+            .thenByDescending { it.quality }
+            .thenBy { it.name },
+    ).firstOrNull()?.name
+
+internal suspend fun openOrionPlatformVoice(context: Context, noOfflineVoice: () -> Unit = {}): OrionSpeechOutput? {
+    val opening = TimeSource.Monotonic.markNow()
+    val installed = context.packageManager.queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0)
+        .map { it.serviceInfo.packageName }.distinct().sorted()
+    var preferredEngine: String? = null
+    for (engine in listOf<String?>(null) + installed) {
+        if (engine != null && engine == preferredEngine) continue
+        val initialized = CompletableDeferred<Int>()
+        val tts = TextToSpeech(context, { initialized.complete(it) }, engine)
+        var ready = false
+        try {
+            // A transient failure must not switch identities halfway through a conversation.
+            val remaining = 10_000L - opening.elapsedNow().inWholeMilliseconds
+            val status = withTimeoutOrNull(remaining) { initialized.await() }
+            if (status != TextToSpeech.SUCCESS) {
+                if (status == TextToSpeech.ERROR && installed.isEmpty()) noOfflineVoice()
+                return null
+            }
+            if (engine == null) preferredEngine = tts.defaultEngine
+            val voices = tts.voices ?: return null
+            val selected = orionPortugueseVoice(voices.map {
+                OrionTtsVoice(it.name, it.locale, it.quality, !it.isNetworkConnectionRequired &&
+                    TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty())
+            }, tts.defaultVoice?.name) ?: continue
+            if (tts.setVoice(voices.first { it.name == selected }) != TextToSpeech.SUCCESS) return null
+            val speech = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build()
+            if (tts.setAudioAttributes(speech) != TextToSpeech.SUCCESS) return null
+            ready = true
+            return OrionPlatformSpeech(tts)
+        } finally {
+            if (!ready) tts.shutdown()
+        }
     }
+    noOfflineVoice()
+    return null
 }
 
-private suspend fun speakWithLocalEngine(context: Context, text: String, sessionId: String, engine: String?): Boolean {
-    val initialized = CompletableDeferred<Int>()
-    val tts = TextToSpeech(context, { initialized.complete(it) }, engine)
-    try {
-        if (withTimeoutOrNull(2_000) { initialized.await() } != TextToSpeech.SUCCESS) return false
-        if (!tts.selectOrionOfflinePortugueseVoice()) return false
-        tts.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-        val started = java.util.concurrent.atomic.AtomicBoolean()
-        val done = CompletableDeferred<Boolean>()
+private class OrionPlatformSpeech(private val tts: TextToSpeech) : OrionSpeechOutput {
+    override suspend fun play(text: String, id: String, begin: () -> Boolean, interrupted: Deferred<Int>): Int {
+        val done = CompletableDeferred<Int>()
         tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-            override fun onStart(utteranceId: String?) { if (utteranceId == sessionId) started.set(true) }
-            override fun onDone(utteranceId: String?) { if (utteranceId == sessionId) done.complete(true) }
+            override fun onStart(utteranceId: String?) = Unit
+            override fun onDone(utteranceId: String?) { if (utteranceId == id) done.complete(Speech.SPOKEN) }
             @Deprecated("Required by Android's progress listener.")
-            override fun onError(utteranceId: String?) { if (utteranceId == sessionId) done.complete(false) }
-            override fun onError(utteranceId: String?, errorCode: Int) = onError(utteranceId)
+            override fun onError(utteranceId: String?) { if (utteranceId == id) done.complete(Speech.UNKNOWN) }
+            override fun onStop(utteranceId: String?, wasInterrupted: Boolean) {
+                if (utteranceId == id) done.complete(Speech.UNKNOWN)
+            }
         })
-        if (tts.speak(text, TextToSpeech.QUEUE_FLUSH, Bundle(), sessionId) != TextToSpeech.SUCCESS) return false
-        return withTimeoutOrNull(15_000) { done.await() } == true || started.get()
-    } finally {
-        tts.stop()
-        tts.shutdown()
+        if (!begin()) return Speech.NOT_INVOKED
+        if (tts.speak(orionSpokenText(text), TextToSpeech.QUEUE_FLUSH, Bundle(), id) != TextToSpeech.SUCCESS) return Speech.UNKNOWN
+        return select {
+            interrupted.onAwait { it }
+            done.onAwait { it }
+        }
+    }
+
+    override fun close() {
+        try { tts.stop() } finally { tts.shutdown() }
     }
 }
 
-/** Both interactive replies and scheduled personal reminders require installed, local voices. */
-internal fun TextToSpeech.selectOrionOfflinePortugueseVoice(): Boolean {
-    val candidates = voices.orEmpty().filter { it.locale.language == "pt" && !it.isNetworkConnectionRequired &&
-        TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED !in it.features.orEmpty() }
-    val selected = candidates.maxByOrNull { it.locale.country == "BR" } ?: return false
-    return setVoice(selected) == TextToSpeech.SUCCESS
-}
+internal suspend fun speakOrionSelectedText(context: Context, text: String, id: String): Boolean =
+    withTimeoutOrNull(Speech.PLAYBACK_TIMEOUT_MS) {
+        openOrionSelectedVoice(context)?.use { it.play(text, id, { true }, CompletableDeferred()) } == Speech.SPOKEN
+    } ?: false

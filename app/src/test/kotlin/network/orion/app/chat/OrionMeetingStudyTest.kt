@@ -19,13 +19,16 @@ class OrionMeetingStudyTest(private val phrase: String, private val expected: St
     @Test fun interactiveInterpretationHonoursOnlyStatedCommitments() {
         val draft = parseWrittenDraft(phrase, now, zone)
         when (expected) {
-            "propor" -> {
+            "propor", "agendar" -> {
                 val event = LocalDateTime.parse(whenLocal).atZone(zone)
                 val interpretation = OrionAmbientCommitment.interpretForReview(phrase, now, zone)
                 assertTrue(phrase, interpretation is OrionCommitmentInterpretation.Ready)
                 assertEquals(phrase, event.toInstant(), (interpretation as OrionCommitmentInterpretation.Ready).commitment.startsAt)
                 assertTrue(phrase, draft is OrionWrittenDraft.Reminder)
-                assertEquals(phrase, event.minusHours(1), (draft as OrionWrittenDraft.Reminder).civilTime)
+                val reminder = draft as OrionWrittenDraft.Reminder
+                val automatic = expected == "agendar"
+                assertEquals(phrase, automatic, reminder.automaticReminder != null)
+                assertEquals(phrase, event.minusMinutes(if (automatic) 10 else 60), reminder.civilTime)
             }
             "ignorar" -> assertNull(phrase, draft)
             "incompleto" -> assertTrue(phrase, draft == null || draft is OrionWrittenDraft.AskTime)
@@ -36,14 +39,14 @@ class OrionMeetingStudyTest(private val phrase: String, private val expected: St
     companion object {
         @JvmStatic @Parameterized.Parameters(name = "{index} {1}: {0}")
         fun corpus(): Collection<Array<String?>> = listOf(
-            arrayOf("Putz, tenho uma reunião amanhã às 19h.", "propor", "2026-11-24T19:00"),
+            arrayOf("Putz, tenho uma reunião amanhã às 19h.", "agendar", "2026-11-24T19:00"),
             arrayOf("Amanhã, às três da tarde, eu me reúno com a Ana.", "propor", "2026-11-24T15:00"),
             arrayOf("Às 11h de hoje tenho uma reunião com a equipe.", "propor", "2026-11-23T11:00"),
             arrayOf("Tenho consulta ao meio-dia.", "propor", "2026-11-23T12:00"),
             arrayOf("Minha reunião com o financeiro ficou para sexta-feira às 14h30.", "propor", "2026-11-27T14:30"),
             arrayOf("Fechei com a Ana: vamos nos reunir amanhã às dez e meia da manhã.", "propor", "2026-11-24T10:30"),
             arrayOf("Hoje eu participo da reunião de planejamento às 16h15.", "propor", "2026-11-23T16:15"),
-            arrayOf("Tenho reunião amanhã às nove da manhã, quer dizer, às dez.", "propor", "2026-11-24T10:00"),
+            arrayOf("Tenho reunião amanhã às nove da manhã, quer dizer, às dez.", "agendar", "2026-11-24T10:00"),
             arrayOf("A reunião de amanhã às 19h foi cancelada.", "ignorar", null),
             arrayOf("Eu não tenho reunião amanhã às 19h.", "ignorar", null),
             arrayOf("Se marcarem uma reunião amanhã às 19h, talvez eu vá.", "ignorar", null),

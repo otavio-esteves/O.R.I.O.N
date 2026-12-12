@@ -1,5 +1,6 @@
 package network.orion.core.orchestrator.timers
 
+import java.time.Instant
 import java.util.UUID
 import network.orion.core.commands.timers.*
 import network.orion.core.queries.timers.*
@@ -9,7 +10,7 @@ enum class TimerOperationOutcome { APPLIED, QUEUED, REJECTED, UNAVAILABLE }
 
 /** Selected immutable display data. IDs/version are references, never confirmation authority. */
 class TimerConfirmation(val actionId: UUID, val version: Long, val operation: TimerOperation, val title: String?, val durationMillis: Long? = null,
-    val targetId: UUID? = null) {
+    val targetId: UUID? = null, val createdAt: Instant? = null) {
     override fun toString() = "TimerConfirmation(<redacted>)"
 }
 

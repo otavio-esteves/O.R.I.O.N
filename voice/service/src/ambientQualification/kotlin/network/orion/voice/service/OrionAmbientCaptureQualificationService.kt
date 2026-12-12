@@ -22,7 +22,6 @@ import android.os.PowerManager
 import android.os.Process
 import android.util.Log
 import java.io.File
-import java.time.Instant
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -96,6 +95,8 @@ class OrionAmbientCaptureQualificationService : Service() {
                 listen()
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (_: LinkageError) {
+                Log.i(OrionAmbientListening.TAG, "MODEL_UNAVAILABLE")
             } catch (_: Exception) {
                 Log.i(OrionAmbientListening.TAG, "CAPTURE_UNAVAILABLE")
             } finally {
@@ -126,19 +127,13 @@ class OrionAmbientCaptureQualificationService : Service() {
         }
     }
 
-    private data class Segment(
-        val pcm: ShortArray,
-        val capturedAt: Instant,
-        val queuedAt: TimeSource.Monotonic.ValueTimeMark = TimeSource.Monotonic.markNow(),
-    )
-
     private sealed interface DecodeWork {
         data object WarmUp : DecodeWork
-        data class Audio(val segment: Segment) : DecodeWork
+        data class Audio(val segment: OrionAmbientSegment) : DecodeWork
     }
 
     private suspend fun captureSession(): TimeMark? = coroutineScope {
-        val segments = Channel<Segment>(
+        val segments = Channel<OrionAmbientSegment>(
             capacity = 3,
             onBufferOverflow = BufferOverflow.DROP_OLDEST,
             onUndeliveredElement = { it.pcm.fill(0) },
@@ -150,37 +145,37 @@ class OrionAmbientCaptureQualificationService : Service() {
         val decoder = launch {
             try {
                 var model: File? = null
+                suspend fun whisper(segment: OrionAmbientSegment) {
+                    if (!canDecode(segment, recording) || thermallyRestricted()) return
+                    if (model == null) {
+                        if (!OrionVoiceModel.present(this@OrionAmbientCaptureQualificationService))
+                            OrionVoiceModel.installBundled(this@OrionAmbientCaptureQualificationService)
+                        model = OrionVoiceModel.verified(this@OrionAmbientCaptureQualificationService)
+                    }
+                    val verified = model
+                    if (verified == null) {
+                        Log.i(OrionAmbientListening.TAG, "MODEL_UNAVAILABLE")
+                        nextDecode = TimeSource.Monotonic.markNow() + 15.seconds
+                    } else transcribeWhisper(verified, segment, recording, greeting)
+                }
                 while (true) {
                     val work = select<DecodeWork?> {
                         segments.onReceiveCatching { it.getOrNull()?.let { segment -> DecodeWork.Audio(segment) } }
                         warmups.onReceiveCatching { if (it.isSuccess) DecodeWork.WarmUp else null }
                     } ?: break
-                    if (work == DecodeWork.WarmUp) {
-                        if (!parakeetUnavailable && voiceActive.get() && captureAllowed(recording) && !thermallyRestricted()) {
-                            parakeet?.let { transcribeParakeet(it, null, segments, recording, voiceActive, greeting) }
-                        }
-                        continue
-                    }
-                    val segment = (work as DecodeWork.Audio).segment
+                    val segment = (work as? DecodeWork.Audio)?.segment
                     try {
-                        if (!awaitDecodeSlot(segment, recording)) continue
+                        if (segment == null) {
+                            if (parakeetUnavailable || !voiceActive.get() || !captureAllowed(recording) || thermallyRestricted()) continue
+                        } else if (!awaitDecodeSlot(segment, recording)) continue
                         val preferred = if (parakeetUnavailable) null else parakeet
-                        if (preferred != null && transcribeParakeet(preferred, segment, segments, recording, voiceActive, greeting)) continue
-                        if (model == null) {
-                            if (!OrionVoiceModel.present(this@OrionAmbientCaptureQualificationService))
-                                OrionVoiceModel.installBundled(this@OrionAmbientCaptureQualificationService)
-                            model = OrionVoiceModel.verified(this@OrionAmbientCaptureQualificationService)
-                        }
-                        if (model == null) {
-                            Log.i(OrionAmbientListening.TAG, "MODEL_UNAVAILABLE")
-                            nextDecode = TimeSource.Monotonic.markNow() + 15.seconds
-                        } else transcribeWhisper(model, segment, recording, greeting)
+                        if (preferred != null) {
+                            transcribeParakeet(preferred, segment, segments, recording, voiceActive, greeting, ::whisper)
+                        } else if (segment != null) whisper(segment)
                     } finally {
-                        segment.pcm.fill(0)
+                        segment?.pcm?.fill(0)
                     }
                 }
-            } catch (_: LinkageError) {
-                Log.i(OrionAmbientListening.TAG, "MODEL_UNAVAILABLE")
             } finally {
                 segments.cancel()
                 warmups.cancel()
@@ -195,6 +190,7 @@ class OrionAmbientCaptureQualificationService : Service() {
             select {
                 greeting.onAwait { it }
                 recorder.onAwait { null }
+                decoder.onJoin { null }
             }
         } finally {
             segments.cancel()
@@ -222,7 +218,7 @@ class OrionAmbientCaptureQualificationService : Service() {
 
     @SuppressLint("MissingPermission")
     private suspend fun measure(
-        segments: Channel<Segment>,
+        segments: Channel<OrionAmbientSegment>,
         warmups: Channel<Unit>,
         recording: AtomicReference<OrionAmbientListeningState>,
         voiceActive: AtomicBoolean,
@@ -235,7 +231,7 @@ class OrionAmbientCaptureQualificationService : Service() {
         check(minimum > 0)
         val recorder = AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
             .setAudioFormat(AudioFormat.Builder().setSampleRate(rate).setChannelMask(channels).setEncoding(encoding).build())
-            .setBufferSizeInBytes(maxOf(minimum, rate / 5)).build()
+            .setBufferSizeInBytes(recorderBufferBytes(minimum)).build()
         val vad = OrionSileroVad.open(this)
         var useVad = vad != null
         Log.i(OrionAmbientListening.TAG, if (useVad) "VAD_SILERO_READY" else "VAD_LEVEL_FALLBACK")
@@ -279,7 +275,7 @@ class OrionAmbientCaptureQualificationService : Service() {
                             Log.i(OrionAmbientListening.TAG, "VAD_LEVEL_FALLBACK")
                         }
                         speech.accept(frame, confidence)?.let { pcm ->
-                            if (!segments.trySend(Segment(pcm, clock.wallNow())).isSuccess) pcm.fill(0)
+                            if (!segments.trySend(OrionAmbientSegment(pcm, clock.wallNow())).isSuccess) pcm.fill(0)
                         }
                         val confirmed = speech.confirmedSpeech
                         if (confirmed && !voiceActive.getAndSet(true)) warmups.trySend(Unit)
@@ -313,13 +309,13 @@ class OrionAmbientCaptureQualificationService : Service() {
         recording.get() == OrionAmbientListeningState.CAPTURING && !OrionAmbientAudioPriority.interactive.value &&
             OrionAmbientListening.eligible(this)
 
-    private fun canDecode(segment: Segment, recording: AtomicReference<OrionAmbientListeningState>): Boolean =
+    private fun canDecode(segment: OrionAmbientSegment, recording: AtomicReference<OrionAmbientListeningState>): Boolean =
         segment.queuedAt.elapsedNow() <= 30.seconds && captureAllowed(recording)
 
     private fun thermallyRestricted() = power.currentThermalStatus >= PowerManager.THERMAL_STATUS_MODERATE
 
     private suspend fun awaitDecodeSlot(
-        segment: Segment,
+        segment: OrionAmbientSegment,
         recording: AtomicReference<OrionAmbientListeningState>,
     ): Boolean {
         nextDecode?.let { delay(-it.elapsedNow()) }
@@ -332,82 +328,81 @@ class OrionAmbientCaptureQualificationService : Service() {
 
     private suspend fun transcribeParakeet(
         model: File,
-        first: Segment?,
-        segments: Channel<Segment>,
+        first: OrionAmbientSegment?,
+        segments: Channel<OrionAmbientSegment>,
         recording: AtomicReference<OrionAmbientListeningState>,
         voiceActive: AtomicBoolean,
         greeting: CompletableDeferred<TimeMark>,
-    ): Boolean {
-        if (!captureAllowed(recording) || thermallyRestricted() || (first != null && !canDecode(first, recording))) return true
-        if (!OrionParakeet.hasHeadroom(this)) return false
-        val reservation = OrionVoiceMemoryEndpoint.acquireHeavy(this) ?: return false
-        var recognizer: OrionLocalRecognition? = null
-        var next: Segment? = first
+        fallback: suspend (OrionAmbientSegment) -> Unit,
+    ) {
         val expires = TimeSource.Monotonic.markNow() + 30.seconds
-        return reservation.use {
-            try {
-                if (first == null) {
-                    recognizer = decodeUnderWatchdog { openParakeet(model) } ?: return@use true
-                    next = receiveSegment(segments, if (voiceActive.get()) 8.seconds else 2.seconds)
+        transcribeAmbientBatch(
+            first = first,
+            reserve = {
+                if (OrionParakeet.hasHeadroom(this)) OrionVoiceMemoryEndpoint.acquireHeavy(this) else null
+            },
+            open = {
+                decodeUnderWatchdog {
+                    if (!captureAllowed(recording) || thermallyRestricted()) return@decodeUnderWatchdog null
+                    optionalRecognition { OrionParakeet.open(model) } ?: run { parakeetFailed(); null }
                 }
-                while (next != null) {
-                    val segment = next
-                    var reuseForWhisper = false
-                    try {
-                        if (!canDecode(segment, recording) || thermallyRestricted()) return@use true
-                        val text = decodeUnderWatchdog {
-                            val engine = recognizer ?: openParakeet(model)?.also { recognizer = it }
-                                ?: return@decodeUnderWatchdog null
-                            currentCoroutineContext().ensureActive()
-                            if (!canDecode(segment, recording) || thermallyRestricted()) return@decodeUnderWatchdog null
-                            reportBackend("STT_PARAKEET")
-                            try {
-                                engine.transcribe(segment.pcm)
-                            } catch (_: RuntimeException) {
-                                parakeetUnavailable = true
-                                Log.i(OrionAmbientListening.TAG, "STT_PARAKEET_UNAVAILABLE")
-                                null
+            },
+            receive = {
+                val wait = minOf(-expires.elapsedNow(), if (voiceActive.get()) 8.seconds else 2.seconds)
+                if (greeting.isCompleted || wait <= Duration.ZERO || !captureAllowed(recording) || thermallyRestricted()) null
+                else receiveSegment(segments, wait)
+            },
+            eligible = { canDecode(it, recording) && !thermallyRestricted() },
+            decode = { recognizer, segment ->
+                decodeUnderWatchdog {
+                    if (!canDecode(segment, recording) || thermallyRestricted()) return@decodeUnderWatchdog null
+                    reportBackend("STT_PARAKEET")
+                    recognizer.transcribe(segment.pcm)
+                }
+            },
+            unavailable = ::parakeetFailed,
+            publish = { text, segment -> publishTranscript(text, segment, recording, greeting) },
+            fallback = { segment, firstReading ->
+                if (firstReading == null) fallback(segment) else {
+                    val text = rereadPresence(firstReading) {
+                        if (!OrionParakeet.hasHeadroom(this)) return@rereadPresence null
+                        OrionVoiceMemoryEndpoint.acquireHeavy(this)?.use {
+                            val reader = decodeUnderWatchdog {
+                                if (!canDecode(segment, recording) || thermallyRestricted()) null
+                                else OrionParakeet.open(model, shortTurn = true)
+                            }
+                            reader?.use {
+                                decodeUnderWatchdog {
+                                    if (!canDecode(segment, recording) || thermallyRestricted()) null
+                                    else reader.transcribe(segment.pcm, withNameVocabulary = true)
+                                }
                             }
                         }
-                        if (parakeetUnavailable) {
-                            reuseForWhisper = segment === first
-                            return@use !reuseForWhisper
-                        }
-                        publishTranscript(text, segment, recording, greeting)
-                    } finally {
-                        if (!reuseForWhisper) segment.pcm.fill(0)
                     }
-                    val wait = minOf(-expires.elapsedNow(), if (voiceActive.get()) 8.seconds else 2.seconds)
-                    if (greeting.isCompleted || wait <= Duration.ZERO || thermallyRestricted() ||
-                        OrionAmbientAudioPriority.interactive.value) break
-                    next = receiveSegment(segments, wait)
+                    publishTranscript(text, segment, recording, greeting)
                 }
-                true
-            } finally {
-                recognizer?.close()
-            }
-        }
+            },
+        )
+    }
+
+    private fun parakeetFailed() {
+        parakeetUnavailable = true
+        Log.i(OrionAmbientListening.TAG, "STT_PARAKEET_UNAVAILABLE")
     }
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private suspend fun receiveSegment(segments: Channel<Segment>, wait: Duration): Segment? = select {
+    private suspend fun receiveSegment(segments: Channel<OrionAmbientSegment>, wait: Duration): OrionAmbientSegment? = select {
         segments.onReceiveCatching { it.getOrNull() }
         onTimeout(wait.inWholeMilliseconds) { null }
     }
 
-    private fun openParakeet(model: File): OrionLocalRecognition? = OrionParakeet.open(model).also {
-        if (it == null) {
-            parakeetUnavailable = true
-            Log.i(OrionAmbientListening.TAG, "STT_PARAKEET_UNAVAILABLE")
-        }
-    }
-
-    private suspend fun transcribeWhisper(model: File, segment: Segment,
+    private suspend fun transcribeWhisper(model: File, segment: OrionAmbientSegment,
         recording: AtomicReference<OrionAmbientListeningState>, greeting: CompletableDeferred<TimeMark>) {
         if (!canDecode(segment, recording) || thermallyRestricted()) return
         val reservation = OrionVoiceMemoryEndpoint.acquireHeavy(this) ?: return
         val text = reservation.use {
             decodeUnderWatchdog { operation ->
+                if (!canDecode(segment, recording) || thermallyRestricted()) return@decodeUnderWatchdog null
                 reportBackend("STT_WHISPER")
                 val bytes = OrionWhisper.transcribe(operation, model.absolutePath, segment.pcm, ambient = true)
                 try { bytes?.let { runCatching { it.decodeToString(throwOnInvalidSequence = true).trim() }.getOrNull() } }
@@ -449,7 +444,7 @@ class OrionAmbientCaptureQualificationService : Service() {
 
     private suspend fun publishTranscript(
         text: String?,
-        segment: Segment,
+        segment: OrionAmbientSegment,
         recording: AtomicReference<OrionAmbientListeningState>,
         greeting: CompletableDeferred<TimeMark>,
     ) {

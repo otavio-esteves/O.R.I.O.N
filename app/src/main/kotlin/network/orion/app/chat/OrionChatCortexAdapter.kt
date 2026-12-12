@@ -34,18 +34,16 @@ internal fun qwenChatModel(plan: OrionInferenceResourcePlan): OrionChatModel? {
 internal const val QWEN_MODEL_ID = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db"
 
 internal class OrionOwnedChatRuntime(private val owner: OrionCortexRuntimeOwner,
-    private val observeResult: (OrionCortexRunResult) -> Unit,
-    private val power: network.orion.app.resources.OrionForegroundPower?,
-    private val voiceSession: java.util.UUID? = null) : OrionChatInferenceRuntime {
-    constructor(owner: OrionCortexRuntimeOwner, observe: (OrionCortexRunResult) -> Unit = {}) : this(owner, observe, null)
+    private val observeResult: (OrionCortexRunResult) -> Unit = {}) : OrionChatInferenceRuntime {
     override fun configuration() = owner.chatResourcePlan()?.let(::qwenChatModel)
     override suspend fun awaitReadyForGeneration() = owner.awaitPreviewExitCooldown()
     override fun newRequestId() = owner.newRequestId()
     override suspend fun run(request: OrionInferenceRequest, model: OrionChatModel, onChunks: (List<OrionInferenceChunk>) -> Unit): OrionChatGeneration {
-        if (power == null) return owner.run(model.modelId, request, model.maxContextTokens, model.threads, onChunks).also(observeResult).chatGeneration()
-        val turnId = java.util.UUID.randomUUID()
-        val allowed = power.forInference(turnId, voiceSession) ?: return OrionChatGeneration(OrionChatTerminal.CANCELLED)
-        return owner.runInteractive(model.modelId, request, model.maxContextTokens, model.threads, allowed, { power.forInference(turnId, voiceSession) }, onChunks).also(observeResult).chatGeneration()
+        val result = if (model.resourceProfile == S21_CORTEX_PREVIEW_TIER)
+            owner.runInteractive(model.modelId, request, model.maxContextTokens, model.threads, onChunks)
+        else owner.run(model.modelId, request, model.maxContextTokens, model.threads, onChunks)
+        observeResult(result)
+        return result.chatGeneration()
     }
 }
 

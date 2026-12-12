@@ -9,6 +9,7 @@ import network.orion.core.commands.memories.*
 import network.orion.core.model.OrionConversationTranscript
 import network.orion.core.model.OrionMemoryProvenance
 import network.orion.core.model.Sensitivity
+import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.memories.*
 import network.orion.core.security.*
 import network.orion.core.time.WallClock
@@ -22,10 +23,12 @@ import org.json.JSONObject
 class OrionMemoryQuery(private val database: OrionDatabase, private val encryption: OrionFieldEncryption,
     private val clock: WallClock) : MemoryQuery {
     override fun get(request: GetMemories): MemoryPage {
-        val rows = database.memories().page(request.after?.toString(), request.limit + 1)
+        val after = request.after
+        val rows = database.memories().page(after?.createdAtMillis ?: Long.MAX_VALUE, after?.id?.toString(), request.limit + 1)
         val now = clock.wallNow()
         val selected = rows.take(request.limit).map { select(it, now) }
-        return MemoryPage(selected, if (rows.size > request.limit) selected.last().memoryId else null)
+        val next = if (rows.size > request.limit) OrionRecordCursor(rows[request.limit - 1].createdAt, selected.last().memoryId) else null
+        return MemoryPage(selected, next)
     }
 
     fun search(request: SearchMemories): MemorySearchPage = database.runInTransaction(Callable {

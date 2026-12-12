@@ -12,97 +12,136 @@ import com.k2fsa.sherpa.onnx.OfflineTts
 import com.k2fsa.sherpa.onnx.OfflineTtsConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsKokoroModelConfig
 import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig
-import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import network.orion.voice.ipc.OrionReminderSpeechProtocol as Speech
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private const val KOKORO_ASSETS = "orion_voice/kokoro"
-private const val ORION_SPEAKER = 43 // pm_alex, the locutor used for the bundled Portuguese replies.
-private const val SAMPLE_RATE = 24_000
-private val markup = Regex("[*`_#]+")
-private val whitespace = Regex("\\s+")
-private val bullet = Regex("^[-•]\\s+")
-
+internal const val KOKORO_ASSETS = "orion_voice/kokoro"
+internal enum class OrionNeuralSpeaker(val id: Int, val sampleRate: Int, val speed: Float) {
+    KOKORO(43, 24_000, .96f), // pm_alex
+    SUPERTONIC(5, 44_100, 1f),
+}
 internal object OrionTtsNative {
     init { System.loadLibrary("orion_whisper") }
     external fun beginPrivateSynthesis(): Int
     external fun endPrivateSynthesis(saved: Int)
 }
 
-@Suppress("UNUSED_PARAMETER")
-internal suspend fun speakOrionVoiceReply(context: Context, text: String, sessionId: String) {
-    val spokenText = text.lineSequence().map { line ->
-        line.replace(markup, "").trim().replaceFirst(bullet, "").replace(whitespace, " ")
-    }.filter { it.any(Char::isLetterOrDigit) }.joinToString(" ") { phrase ->
-        if (phrase.last() in ".!?:;…") phrase else "$phrase."
-    }.let { if (it.startsWith("Bateria em ")) "A bateria está em " + it.removePrefix("Bateria em ") else it }
-    if (spokenText.isEmpty()) return
-    val bounded = if (spokenText.length <= 600) spokenText else spokenText.take(600).substringBeforeLast(' ', spokenText.take(600))
-    val pcm = try { synthesizeOrionKokoro(context, bounded) }
-    catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-    catch (_: Exception) { null }
-    catch (_: LinkageError) { null }
-    if (pcm == null) playOrionBundledVoiceReply(context, text)
-    else try { playSpeech(pcm) } finally { pcm.fill(0) }
+internal suspend fun speakOrionVoiceReply(context: Context, text: String, id: String): Boolean {
+    val asset = when (ORION_PACKAGED_SPEAKER) {
+        OrionNeuralSpeaker.KOKORO -> orionBundledVoiceAsset(text)
+        OrionNeuralSpeaker.SUPERTONIC -> orionSupertonicVoiceAsset(text)
+    }
+    if (asset != null && playOrionVoiceAsset(context, asset)) return true
+    // The optional cue must never take the recognizer's heavy-work reservation.
+    if (text == ORION_PROCESSING_REPLY) return false
+    // Interactive replies retain the existing readout bound. The full text is visible.
+    val bounded = if (text.length <= 600) text else text.take(600).substringBeforeLast(' ', text.take(600))
+    return speakOrionSelectedText(context, bounded, id)
 }
 
-internal suspend fun synthesizeOrionKokoro(context: Context, text: String): ShortArray? = withContext(Dispatchers.IO) {
-    val reservation = OrionVoiceMemoryEndpoint.acquireHeavy(context) ?: return@withContext null
+internal fun openOrionSelectedVoice(context: Context): OrionSpeechOutput? = object : OrionSpeechOutput {
+    private val speaker = ORION_PACKAGED_SPEAKER
+    override suspend fun play(text: String, id: String, begin: () -> Boolean, interrupted: Deferred<Int>): Int {
+        val spokenText = orionSpokenText(text)
+        if (spokenText.isEmpty()) return Speech.NOT_INVOKED
+        return playOrionSpeechParts(
+            render = { submit ->
+                try { prepareOrionSpeech(context, speaker, orionSpeechParts(spokenText), interrupted, submit) }
+                catch (cancelled: CancellationException) { throw cancelled }
+                catch (_: Exception) { false }
+                catch (_: LinkageError) { false }
+            },
+            interrupted = interrupted,
+            play = { pcm -> playSpeech(pcm, speaker.sampleRate, begin, interrupted) },
+        )
+    }
+
+    override fun close() = Unit
+}
+
+private suspend fun prepareOrionSpeech(
+    context: Context, speaker: OrionNeuralSpeaker, parts: List<String>, interrupted: Deferred<Int>,
+    submit: suspend (ShortArray) -> Unit,
+): Boolean = withContext(Dispatchers.IO) {
+    val reservation = OrionVoiceMemoryEndpoint.acquireHeavy(context) ?: return@withContext false
+    reservation.use {
+        currentCoroutineContext().ensureActive()
+        if (interrupted.isCompleted) return@use false
+        withOrionSpeechEngine(context, speaker) { engine ->
+            for (part in parts) {
+                currentCoroutineContext().ensureActive()
+                if (interrupted.isCompleted) return@withOrionSpeechEngine false
+                val audio = duringOrionSpeechNative(context) { renderOrionSpeechPart(engine, speaker, part) }
+                    ?: return@withOrionSpeechEngine false
+                submit(audio)
+            }
+            true
+        } == true
+    }
+}
+
+/** Waiting for playback to consume a segment is outside the native-call watchdog. */
+private inline fun <T> duringOrionSpeechNative(context: Context, work: () -> T): T {
     val watchdog = Handler(Looper.getMainLooper())
     val abort = Runnable {
         if (Application.getProcessName() == "${context.packageName}:voice_session") Process.killProcess(Process.myPid())
     }
     watchdog.postDelayed(abort, 25_000)
-    try {
-        val owner = currentCoroutineContext()
-        owner.ensureActive()
-        val pcm = renderOrionKokoro(context, text)
-        if (!owner.isActive) pcm?.fill(0)
-        owner.ensureActive()
-        pcm
-    } finally {
-        watchdog.removeCallbacks(abort)
-        reservation.close()
-    }
+    try { return work() } finally { watchdog.removeCallbacks(abort) }
 }
 
-private fun renderOrionKokoro(context: Context, text: String): ShortArray? {
-    val pronunciation = installPronunciationData(context)
+private inline fun <T> withOrionSpeechEngine(
+    context: Context, speaker: OrionNeuralSpeaker, use: (OfflineTts) -> T,
+): T? {
     val savedStderr = OrionTtsNative.beginPrivateSynthesis()
     if (savedStderr == -1) return null
     try {
-        val engine = OfflineTts(context.assets, OfflineTtsConfig(model = OfflineTtsModelConfig(
-            kokoro = OfflineTtsKokoroModelConfig(
-                model = "$KOKORO_ASSETS/model.int8.onnx", voices = "$KOKORO_ASSETS/voices.bin",
-                tokens = "$KOKORO_ASSETS/tokens.txt", dataDir = pronunciation.absolutePath, lang = "pt-br",
-            ), numThreads = 2,
-        ), silenceScale = 0.9f))
-        try {
-            if (engine.numSpeakers() <= ORION_SPEAKER) return null
-            // The pinned JNI callback requires a descriptor that Kotlin lambdas do not expose.
-            val audio = engine.generate(text, sid = ORION_SPEAKER, speed = 0.96f)
-            val samples = audio.samples
-            try {
-                if (audio.sampleRate != SAMPLE_RATE || !validSpeech(samples)) return null
-                return ShortArray(samples.size) { (samples[it].coerceIn(-1f, 1f) * Short.MAX_VALUE).roundToInt().toShort() }
-            } finally { samples.fill(0f) }
-        } finally { engine.release() }
+        val engine = duringOrionSpeechNative(context) { openOrionPackagedEngine(context) }
+        try { return if (engine.numSpeakers() > speaker.id) use(engine) else null }
+        finally { duringOrionSpeechNative(context) { engine.release() } }
     } finally {
         OrionTtsNative.endPrivateSynthesis(savedStderr)
     }
 }
 
-private fun validSpeech(samples: FloatArray): Boolean {
-    if (samples.size !in 1..SAMPLE_RATE * 45) return false
+internal fun openOrionKokoro(context: Context, data: String) =
+    OfflineTts(context.assets, OfflineTtsConfig(model = OfflineTtsModelConfig(
+        kokoro = OfflineTtsKokoroModelConfig(
+            model = "$KOKORO_ASSETS/model.int8.onnx", voices = "$KOKORO_ASSETS/voices.bin",
+            tokens = "$KOKORO_ASSETS/tokens.txt", dataDir = data, lang = "pt-br",
+        ), numThreads = 2,
+    ), silenceScale = .9f))
+
+// Reflection keeps the synthetic qualification harness out of the public voice API.
+@Suppress("unused")
+private fun renderOrionPackagedSpeech(context: Context, text: String): ShortArray? {
+    val speaker = ORION_PACKAGED_SPEAKER
+    return withOrionSpeechEngine(context, speaker) { renderOrionSpeechPart(it, speaker, text) }
+}
+
+@Suppress("unused", "UNUSED_PARAMETER")
+private fun orionPackagedSampleRate(context: Context) = ORION_PACKAGED_SPEAKER.sampleRate
+
+private fun renderOrionSpeechPart(engine: OfflineTts, speaker: OrionNeuralSpeaker, text: String): ShortArray? {
+    val audio = generateOrionPortugueseSpeech(engine, speaker, text) ?: return null
+    val samples = audio.samples
+    try {
+        if (audio.sampleRate != speaker.sampleRate || !validSpeech(samples, speaker.sampleRate)) return null
+        return ShortArray(samples.size) { (samples[it].coerceIn(-1f, 1f) * Short.MAX_VALUE).roundToInt().toShort() }
+    } finally { samples.fill(0f) }
+}
+
+private fun validSpeech(samples: FloatArray, sampleRate: Int): Boolean {
+    if (samples.size !in 1..sampleRate * 45) return false
     var peak = 0f
     var clipped = 0
     for (sample in samples) {
@@ -114,39 +153,23 @@ private fun validSpeech(samples: FloatArray): Boolean {
     return peak > 0.02f && clipped < samples.size / 20
 }
 
-private fun installPronunciationData(context: Context): File {
-    val target = File(context.noBackupFilesDir, "orion_kokoro_pronunciation_v1")
-    if (target.isDirectory) return target
-    val staging = File(context.noBackupFilesDir, "orion_kokoro_pronunciation_v1.part")
-    staging.deleteRecursively()
-    fun copy(asset: String, destination: File) {
-        val entries = context.assets.list(asset).orEmpty()
-        if (entries.isEmpty()) {
-            context.assets.open(asset).use { input -> destination.outputStream().use { input.copyTo(it) } }
-        } else {
-            check(destination.mkdirs())
-            entries.forEach { copy("$asset/$it", File(destination, it)) }
-        }
-    }
-    try {
-        copy("$KOKORO_ASSETS/espeak-ng-data", staging)
-        Files.move(staging.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE)
-        return target
-    } finally { staging.deleteRecursively() }
-}
-
-private suspend fun playSpeech(pcm: ShortArray) = withContext(Dispatchers.IO) {
+private suspend fun playSpeech(pcm: ShortArray, sampleRate: Int, begin: () -> Boolean, interrupted: Deferred<Int>): Int = withContext(Dispatchers.IO) {
     val player = AudioTrack.Builder()
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)
             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
-        .setAudioFormat(AudioFormat.Builder().setSampleRate(SAMPLE_RATE).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+        .setAudioFormat(AudioFormat.Builder().setSampleRate(sampleRate).setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
             .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
         .setBufferSizeInBytes(pcm.size * 2).setTransferMode(AudioTrack.MODE_STATIC).build()
     try {
-        if (player.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING) != pcm.size) return@withContext
+        if (player.write(pcm, 0, pcm.size, AudioTrack.WRITE_BLOCKING) != pcm.size) return@withContext Speech.NOT_INVOKED
+        if (!begin() || interrupted.isCompleted) return@withContext Speech.NOT_INVOKED
         player.play()
-        withTimeoutOrNull(pcm.size * 1_000L / SAMPLE_RATE + 2_000) {
-            while (player.playbackHeadPosition < pcm.size) delay(25)
-        }
+        withTimeoutOrNull(pcm.size * 1_000L / sampleRate + 2_000) {
+            while (player.playbackHeadPosition < pcm.size) {
+                if (interrupted.isCompleted) return@withTimeoutOrNull Speech.UNKNOWN
+                delay(25)
+            }
+            Speech.SPOKEN
+        } ?: Speech.UNKNOWN
     } finally { player.release() }
 }

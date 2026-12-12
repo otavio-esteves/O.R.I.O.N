@@ -43,9 +43,34 @@ class ActionPersistenceTest {
 
     @Test fun freshDatabaseUsesCurrentSchemaAndPreservesTechnicalFormat() {
         database.verifyStructure()
-        assertEquals(14, database.openHelper.readableDatabase.version)
+        assertEquals(ORION_DATABASE_VERSION, database.openHelper.readableDatabase.version)
         assertEquals(1, database.metadata().formatVersion())
         assertEquals(1, database.metadata().rowCount())
+    }
+
+    @Test fun confirmationListsSelectTheNewestRequestsBeforeApplyingTheirLimit() {
+        val dao = database.actions()
+        val readers = mapOf<String, (Int) -> List<ActionRequestEntity>>(
+            "task.create" to dao::taskConfirmations, "timer.create" to dao::timerConfirmations,
+            "reminder.create" to dao::reminderConfirmations, "memory.create" to dao::memoryConfirmations,
+        )
+        for ((group, reader) in readers) {
+            val groupId = readers.keys.indexOf(group) + 1L
+            fun add(sequence: Long, created: Long): String {
+                val action = draft().copy(actionId = UUID(groupId, sequence).toString(), skill = group,
+                    idempotencyScope = group, createdAt = created, updatedAt = created)
+                assertEquals(ActionRegistration.INSERTED, dao.registerDraft(action, audit(action, at = created)))
+                assertEquals(ActionMutation.APPLIED, dao.changeDraftStatus(action.actionId, 0, ActionStatus.NEEDS_CONFIRMATION, 500,
+                    audit(action, ActionStatus.PENDING, ActionStatus.NEEDS_CONFIRMATION, 1, 500)))
+                return action.actionId
+            }
+            val oldest = add(1, 100)
+            val tieB = add(3, 200)
+            val tieA = add(2, 200)
+            val newest = add(4, 300)
+            assertEquals(listOf(newest, tieA), reader(2).map { it.actionId })
+            assertEquals(listOf(newest, tieA, tieB, oldest), reader(4).map { it.actionId })
+        }
     }
 
     @Test fun structureVerificationWaitsForWritableConnectionWithFtsContent() {
@@ -91,7 +116,7 @@ class ActionPersistenceTest {
             .addMigrations(*OrionDatabaseMigrations.ALL).build()
         try {
             upgraded.verifyStructure()
-            assertEquals(14, upgraded.openHelper.readableDatabase.version)
+            assertEquals(ORION_DATABASE_VERSION, upgraded.openHelper.readableDatabase.version)
             assertNull(upgraded.actions().find(UUID.randomUUID().toString()))
         } finally { upgraded.close() }
     }

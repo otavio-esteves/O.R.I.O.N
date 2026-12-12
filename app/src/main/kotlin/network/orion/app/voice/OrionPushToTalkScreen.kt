@@ -50,10 +50,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import network.orion.app.ai.OrionS21CortexPreview
 import network.orion.app.reminders.formatReminderTime
+import network.orion.app.chat.OrionWrittenDraft
 import network.orion.core.commands.reminders.CreateReminderResult
 import network.orion.core.ipc.OrionIpcProtocol
+import network.orion.core.orchestrator.chat.OrionChatTurn
 import network.orion.core.orchestrator.reminders.ReminderGateway
 import network.orion.voice.ipc.IOrionPushToTalk
 import network.orion.voice.ipc.IOrionPushToTalkCallback
@@ -69,6 +70,7 @@ internal fun OrionPushToTalkScreen(
     reminders: ReminderGateway,
     openTasks: () -> Unit,
     openReminders: () -> Unit,
+    openMemoryDraft: (OrionWrittenDraft.Memory) -> Unit,
     openHistory: () -> Unit,
     openWriting: (String?, OrionReminderDialogue) -> Unit = { _, _ -> },
     startWithVoice: Boolean = false,
@@ -89,14 +91,10 @@ internal fun OrionPushToTalkScreen(
     var importing by remember { mutableStateOf(false) }
     var reviewingReminder by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
-    val cortexNotice by OrionS21CortexPreview.notice.collectAsState()
-    val power = (context.applicationContext as network.orion.app.OrionApplication).mainRuntime?.interactivePower
     val controller = remember(context, view, lifecycle, transcriptPreview) {
         OrionPushToTalkController(context, transcriptPreview, {
             lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) && view.isShown && view.hasWindowFocus()
-        }, beforeTurn = { id, proceed ->
-            scope.launch { proceed(power?.forVoice(id) == true) }
-        }, releaseTurn = { id -> power?.releaseVoice(id) }) { next, text, review ->
+        }) { next, text, review ->
             state = next
             reply = text ?: reply
             confirm = review || confirm
@@ -108,6 +106,8 @@ internal fun OrionPushToTalkScreen(
     val transcript by controller.transcript.collectAsState()
     val conversation by controller.conversation.collectAsState()
     val spokenReminder by controller.reminder.collectAsState()
+    val spokenMemory by controller.memory.collectAsState()
+    val memory = spokenMemory.takeIf { state == OrionVoiceSessionState.SUCCEEDED }
     val reminder = remember(state, spokenReminder, reminders) {
         if (state != OrionVoiceSessionState.SUCCEEDED) null else spokenReminder?.let {
             it.prepare(reminders, UUID.randomUUID(), UUID.randomUUID())
@@ -200,8 +200,7 @@ internal fun OrionPushToTalkScreen(
     val recording = state == OrionVoiceSessionState.LISTENING
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
-    val status = message ?: cortexNotice.takeIf { state == OrionVoiceSessionState.WAITING_FOR_CORE }
-        ?: state?.let(::voiceStatus)
+    val status = message ?: state?.let(::voiceStatus)
     fun reviewReminder() {
         val request = reminder ?: return
         if (reviewingReminder) return
@@ -226,7 +225,7 @@ internal fun OrionPushToTalkScreen(
     if (fromHome) {
         OrionVoicePresencePage(
             state, awaitingPermission != null, denied, modelPresent, status, transcript, reply,
-            confirm || reminder != null, volume,
+            confirm || reminder != null || memory != null, volume,
             listen = { onVoiceStartHandled(); startVoice(false) },
             finish = controller::finishCapture,
             stop = {
@@ -245,7 +244,13 @@ internal fun OrionPushToTalkScreen(
                 openWriting(draft, dialogue)
             },
             submit = { onSubmitReview(it, controller.writingDialogue(editingTranscript = true)) },
-            review = { if (reminder != null) reviewReminder() else openTasks() },
+            review = {
+                when {
+                    memory != null -> openMemoryDraft(memory)
+                    reminder != null -> reviewReminder()
+                    else -> openTasks()
+                }
+            },
             reviewBusy = reviewingReminder,
         )
         return
@@ -343,7 +348,7 @@ internal fun OrionPushToTalkScreen(
                 OrionSectionLabel("Sua fala")
                 Text(text, style = typography.bodyLarge)
                 OutlinedButton(onClick = { openWriting(text, controller.writingDialogue(editingTranscript = true)) },
-                    enabled = !busy, shape = MaterialTheme.shapes.small) { Text(if (confirm || reminder != null) "Usar como rascunho" else "Ajustar por escrito") }
+                    enabled = !busy, shape = MaterialTheme.shapes.small) { Text(if (confirm || reminder != null || memory != null) "Usar como rascunho" else "Ajustar por escrito") }
             }
         }
         if (transcript == null && !busy) {
@@ -357,6 +362,9 @@ internal fun OrionPushToTalkScreen(
             }
         }
         if (confirm) OutlinedButton(onClick = openTasks, shape = MaterialTheme.shapes.small) { Text("Revisar em Tarefas") }
+        if (memory != null) {
+            OutlinedButton(onClick = { openMemoryDraft(memory) }, shape = MaterialTheme.shapes.small) { Text("Revisar em Memórias") }
+        }
         if (reminder != null) {
             OrionPanel {
                 Text(reminder.title, style = typography.titleMedium)
@@ -427,8 +435,6 @@ internal class OrionPushToTalkController(
     context: Context,
     private val transcriptPreview: OrionVoiceTranscriptPreview,
     private val inForeground: () -> Boolean,
-    private val beforeTurn: (UUID, (Boolean) -> Unit) -> kotlinx.coroutines.Job? = { _, proceed -> proceed(true); null },
-    private val releaseTurn: (UUID) -> Unit = {},
     private val microphoneStartTimeoutMs: Long = 15_000,
     private val report: (OrionVoiceSessionState, String?, Boolean) -> Unit,
 ) {
@@ -440,6 +446,8 @@ internal class OrionPushToTalkController(
     val transcript = mutableTranscript.asStateFlow()
     private val mutableReminder = MutableStateFlow<OrionSpokenReminder?>(null)
     val reminder = mutableReminder.asStateFlow()
+    private val mutableMemory = MutableStateFlow<OrionWrittenDraft.Memory?>(null)
+    val memory = mutableMemory.asStateFlow()
     private val reminderDialogue = OrionReminderDialogue()
     private var beforeTranscript = reminderDialogue.fork()
     private val mutableConversation = MutableStateFlow(false)
@@ -452,26 +460,16 @@ internal class OrionPushToTalkController(
         beginTurn()
     }
 
-    private fun beginTurn() {
-        val session = Session(UUID.randomUUID())
+    private fun beginTurn(history: List<OrionChatTurn> = emptyList()) {
+        val session = Session(UUID.randomUUID(), history.takeIf { mutableConversation.value })
         active = session
         beforeTranscript = reminderDialogue.fork()
         mutableVolume.value = 0f
         mutableTranscript.value = null
         mutableReminder.value = null
+        mutableMemory.value = null
         report(OrionVoiceSessionState.CONNECTING, null, false)
-        session.approval = beforeTurn(session.sessionId) { allowed ->
-            if (active !== session) return@beforeTurn
-            if (allowed) startBoundTurn(session) else {
-                session.release()
-                mutableConversation.value = false
-                report(OrionVoiceSessionState.CANCELLED, null, false)
-            }
-        }
-    }
-
-    private fun startBoundTurn(session: Session) {
-        transcriptPreview.watch(session.sessionId, mutableTranscript, mutableReminder, reminderDialogue)
+        transcriptPreview.watch(session.sessionId, mutableTranscript, mutableReminder, reminderDialogue, session.history, mutableMemory)
         session.bound = try {
             app.bindService(Intent(app, OrionVoiceControlService::class.java), session, Context.BIND_AUTO_CREATE)
         } catch (_: SecurityException) { false }
@@ -499,15 +497,15 @@ internal class OrionPushToTalkController(
         active?.release()
         mutableTranscript.value = null
         mutableReminder.value = null
+        mutableMemory.value = null
         reminderDialogue.clear()
         beforeTranscript.clear()
     }
 
-    private inner class Session(val sessionId: UUID) : ServiceConnection {
+    private inner class Session(val sessionId: UUID, val history: List<OrionChatTurn>?) : ServiceConnection {
         val id = sessionId.toString()
         var remote: IOrionPushToTalk? = null
         var bound = false
-        var approval: kotlinx.coroutines.Job? = null
         var finish = false
         private val intensityGate = network.orion.voice.ipc.OrionVoiceIntensityGate(id)
         private var observer: network.orion.voice.ipc.IOrionVoiceIntensity? = null
@@ -549,12 +547,15 @@ internal class OrionPushToTalkController(
                         report(value, text, requiresConfirmation)
                         return@post
                     }
+                    val continuous = mutableConversation.value
+                    val nextTurn = (continuous || transcriptPreview.expectsTimeAnswer(this@Session.sessionId)) &&
+                        value == OrionVoiceSessionState.SUCCEEDED &&
+                        !requiresConfirmation && mutableReminder.value == null && mutableMemory.value == null && inForeground()
+                    val history = if (nextTurn) transcriptPreview.conversationAfter(this@Session.sessionId) else emptyList()
                     release()
-                    val nextTurn = mutableConversation.value && value == OrionVoiceSessionState.SUCCEEDED &&
-                        !requiresConfirmation && mutableReminder.value == null && inForeground()
-                    mutableConversation.value = nextTurn
+                    mutableConversation.value = continuous && nextTurn
                     report(value, text, requiresConfirmation)
-                    if (nextTurn) beginTurn()
+                    if (nextTurn) beginTurn(history)
                 }
             }
         }
@@ -582,8 +583,6 @@ internal class OrionPushToTalkController(
             if (active !== this) return
             handler.removeCallbacks(waitingForMicrophone)
             active = null
-            approval?.cancel()
-            releaseTurn(sessionId)
             observer = null
             intensityGate.listening(false)
             mutableVolume.value = 0f

@@ -3,10 +3,11 @@ package network.orion.core.queries.tasks
 import java.time.Instant
 import java.util.Collections
 import java.util.UUID
+import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.Query
 
-/** Stable UUID cursor. A query never drains ingress or changes task state. */
-data class GetTasks(val after: UUID? = null, val limit: Int = 50) : Query<TaskPage> {
+/** This query never drains ingress or changes task state. */
+data class GetTasks(val after: OrionRecordCursor? = null, val limit: Int = 50) : Query<TaskPage> {
     init { require(limit in 1..100) }
 }
 
@@ -20,9 +21,14 @@ class TaskSummary(val taskId: UUID, val title: String?, val state: TaskState, va
     override fun toString() = "TaskSummary(<redacted>)"
 }
 
-class TaskPage(items: List<TaskSummary>, val next: UUID?) {
+class TaskPage(items: List<TaskSummary>, val next: OrionRecordCursor?) {
     val items: List<TaskSummary> = Collections.unmodifiableList(ArrayList(items))
-    init { require(items.size <= 100); require(next == null || items.lastOrNull()?.taskId == next) }
+    init {
+        require(items.size <= 100)
+        require(next == null || items.lastOrNull()?.let {
+            it.taskId == next.id && it.createdAt?.toEpochMilli() == next.createdAtMillis
+        } == true)
+    }
     override fun toString() = "TaskPage(<redacted>)"
 }
 

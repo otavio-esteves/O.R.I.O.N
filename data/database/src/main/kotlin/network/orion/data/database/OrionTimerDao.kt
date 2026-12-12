@@ -9,8 +9,10 @@ import network.orion.core.model.Sensitivity
 /** Local persistence only; exposing this DAO never grants command/Skill authority. */
 @Dao
 abstract class OrionTimerDao {
-    @Query("SELECT * FROM orion_timers WHERE (:after IS NULL OR timerId > :after) ORDER BY timerId LIMIT :limit")
-    abstract fun page(after: String?, limit: Int): List<TimerEntity>
+    @Query("""SELECT * FROM orion_timers WHERE createdAt <= :before
+        AND (:afterId IS NULL OR createdAt < :before OR timerId > :afterId)
+        ORDER BY createdAt DESC, timerId ASC LIMIT :limit""")
+    abstract fun page(before: Long, afterId: String?, limit: Int): List<TimerEntity>
 
     @Query("SELECT * FROM orion_timers WHERE timerId = :id")
     abstract fun find(id: String): TimerEntity?

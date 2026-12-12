@@ -85,7 +85,7 @@ class OrionSpokenAlarmPlaybackTest {
             assertTrue("Run during eligible speaking hours", OrionReminderDeliveryPolicy.maySpeak(due, due, zone))
             val dialogue = OrionReminderDialogue()
             assertTrue(dialogue.interpret("Preciso ir ao mercado depois do trabalho", now, zone) is OrionReminderQuestion)
-            val hour = DateTimeFormatter.ofPattern("HH:mm").withZone(zone).format(due)
+            val hour = DateTimeFormatter.ofPattern("HH:mm").withZone(zone).format(due.plusSeconds(600))
             val answer = dialogue.interpret("Saio às $hour", now, zone) as OrionSpokenReminder
             val command = checkNotNull(answer.prepare(reminders, id, UUID.randomUUID()))
             assertEquals(due, command.scheduledAt)

@@ -77,7 +77,7 @@ class OrionCortexRuntimeTest {
                 assertEquals(1, availability.count { it })
                 assertTrue(decisions.get() >= 66)
                 db.verifyStructure()
-                assertEquals(1, db.tasks().page(null, 10).size)
+                assertEquals(1, db.tasks().page(Long.MAX_VALUE, null, 10).size)
             }
         }
     }
@@ -111,7 +111,7 @@ class OrionCortexRuntimeTest {
                 assertServiceUnloaded()
                 stage("UNLOAD_CONFIRMED")
                 db.verifyStructure()
-                assertEquals(1, db.tasks().page(null, 10).size)
+                assertEquals(1, db.tasks().page(Long.MAX_VALUE, null, 10).size)
             }
         }
     }
@@ -153,8 +153,8 @@ class OrionCortexRuntimeTest {
                 assertEquals(OrionInferenceTerminal.PROCESS_DIED, result.terminal)
                 assertEquals(mainPid, Process.myPid())
                 db.verifyStructure()
-                assertEquals(1, db.tasks().page(null, 10).size)
-                val originalTask = db.tasks().page(null, 10).single()
+                assertEquals(1, db.tasks().page(Long.MAX_VALUE, null, 10).size)
+                val originalTask = db.tasks().page(Long.MAX_VALUE, null, 10).single()
                 assertEquals(TaskStatus.OPEN, originalTask.status)
                 assertEquals(0L, originalTask.version)
                 assertEquals(1, db.events().count())
@@ -201,7 +201,7 @@ class OrionCortexRuntimeTest {
                 assertTrue(availability.count { it } > bindsBeforeReplay)
                 assertEquals(mainPid, Process.myPid())
                 db.verifyStructure()
-                assertEquals(originalTask.taskId, db.tasks().page(null, 10).single().taskId)
+                assertEquals(originalTask.taskId, db.tasks().page(Long.MAX_VALUE, null, 10).single().taskId)
                 assertServiceUnloaded()
                 stage("UNLOAD_CONFIRMED")
             }
@@ -299,7 +299,7 @@ class OrionCortexRuntimeTest {
                     }
                     assertEquals(mainPid, Process.myPid())
                     db.verifyStructure()
-                    assertEquals(1, db.tasks().page(null, 10).size)
+                    assertEquals(1, db.tasks().page(Long.MAX_VALUE, null, 10).size)
                     assertEquals(1, db.events().count())
                     stage("TIMEOUT_CORE_PRESERVED")
                 } finally { service.unloadModel() }

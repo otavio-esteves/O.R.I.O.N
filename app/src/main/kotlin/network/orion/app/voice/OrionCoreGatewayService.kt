@@ -43,6 +43,7 @@ class OrionCoreGatewayService : Service() {
                     val ingress = core?.voiceIngress
                     try {
                         ingress?.drain()
+                        core?.reminderDelivery?.flushAuthorized()
                         publishCallbacks(ingress)
                     } catch (cancelled: CancellationException) {
                         throw cancelled

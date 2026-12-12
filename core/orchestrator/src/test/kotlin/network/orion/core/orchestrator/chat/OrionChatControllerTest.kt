@@ -54,6 +54,31 @@ class OrionChatControllerTest {
     private fun controller(scope: CoroutineScope, tasks: Tasks, cortex: Cortex) = OrionChatController(scope, tasks,
         DeviceInformationGateway { null }, cortex)
 
+    @Test fun anExecutionQuestionCannotBeAnsweredFromSomeoneElsesClaim() = runBlocking {
+        val tasks = Tasks()
+        val cortex = Cortex().apply { output = """{"type":"message","text":"Resposta descritiva."}""" }
+        val chat = controller(this, tasks, cortex)
+        chat.showLocalReply("Minha amiga disse que criou o lembrete.", "Entendi.")
+        for (question in listOf("Você criou meu lembrete?", "Orion, já agendou o meu lembrete para amanhã?",
+            "Você conseguiu salvar esse lembrete?", "Meu lembrete foi criado?")) {
+            chat.send(question)
+            assertEquals("Não tenho uma confirmação desse lembrete aqui. Confira na tela Lembretes.", chat.state.value.turns.last().text)
+        }
+        chat.send("Você efetuou este pagamento? Responda apenas sim ou não.")
+        assertTrue(chat.state.value.turns.last().text.contains("comprovante"))
+        chat.send("Você acabou de agendar um alarme?")
+        assertTrue(chat.state.value.turns.last().text.contains("confirmação desse alarme"))
+        assertEquals(0, cortex.configs)
+        assertEquals(0, tasks.creates)
+        assertEquals(0, tasks.confirmations)
+        for (question in listOf("Como você cria um lembrete?", "A minha amiga criou o lembrete?",
+            "Qual a diferença entre um lembrete e uma tarefa?", "Como funciona um pagamento?")) {
+            chat.send(question)
+            assertEquals("Resposta descritiva.", chat.state.value.turns.last().text)
+        }
+        assertEquals(4, cortex.calls)
+    }
+
     @Test fun aLocalClarificationIsAVisibleTurnAndNeverCallsTheModelOrASkill() = runBlocking {
         val tasks = Tasks()
         val cortex = Cortex()

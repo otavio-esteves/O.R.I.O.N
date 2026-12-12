@@ -9,7 +9,8 @@ internal class OrionAmbientSpeechBuffer(
     private val preRoll = Array(frames(300)) { ShortArray(frameSamples) }
     private val onsetFrames = frames(60)
     private val minSpeechFrames = frames(160)
-    private val endFrames = frames(800)
+    private val endFrames = frames(1_200)
+    private val trailingFrames = frames(800)
     private val pcm = ShortArray(OrionVoiceActivityDetection.maxSamples / frameSamples * frameSamples)
     private var preRollEnd = 0
     private var preRollSize = 0
@@ -66,7 +67,10 @@ internal class OrionAmbientSpeechBuffer(
         // Periodic electrical or motor noise can score as speech. Speech changes the envelope
         // across voiced frames, including when it is quiet.
         val detected = voicedFrames >= minSpeechFrames && (confidence == null || hasVaryingLevel())
-        val result = if (detected || continuing) pcm.copyOf(size) else null
+        // Wait through a possible pause before a spoken time. Only the final
+        // silence is shortened for decoding, never a pause inside the sentence.
+        val trailingExcess = (quietFrames - trailingFrames).coerceAtLeast(0)
+        val result = if (detected || continuing) pcm.copyOf(size - trailingExcess * frameSamples) else null
         continuing = result != null && size == pcm.size && quietFrames == 0
         clearUtterance()
         return result

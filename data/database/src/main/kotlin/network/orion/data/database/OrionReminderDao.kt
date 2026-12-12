@@ -8,8 +8,10 @@ import androidx.room.Transaction
 /** MAIN-owned reminder metadata access. No scheduling or authorization. */
 @Dao
 abstract class OrionReminderDao : OrionReminderSeriesMutationDao() {
-    @Query("SELECT * FROM orion_reminders WHERE (:after IS NULL OR reminderId > :after) ORDER BY reminderId LIMIT :limit")
-    abstract fun page(after: String?, limit: Int): List<ReminderEntity>
+    @Query("""SELECT * FROM orion_reminders WHERE createdAt <= :before
+        AND (:afterId IS NULL OR createdAt < :before OR reminderId > :afterId)
+        ORDER BY createdAt DESC, reminderId ASC LIMIT :limit""")
+    abstract fun page(before: Long, afterId: String?, limit: Int): List<ReminderEntity>
     @Query("SELECT * FROM orion_domain_event_outbox WHERE aggregateId = :id AND aggregateVersion = :version AND eventType = :type LIMIT 2")
     abstract fun historicalEvents(id: String, version: Long, type: String): List<DomainEventOutboxEntity>
     @Query("SELECT * FROM orion_reminders WHERE reminderId = :id")

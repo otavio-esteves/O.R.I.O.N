@@ -17,6 +17,8 @@ import androidx.sqlite.db.framework.FrameworkSQLiteOpenHelperFactory
 import network.orion.core.common.process.MainProcessStoragePolicy
 import network.orion.core.common.process.OrionProcessRole
 
+const val ORION_DATABASE_VERSION = 15
+
 /** Technical format marker, preserved independently of the Room schema version. */
 @Entity(tableName = "orion_storage_metadata")
 data class OrionStorageMetadata(@PrimaryKey val id: Int, val formatVersion: Int)
@@ -37,7 +39,7 @@ interface OrionStorageMetadataDao {
     OrionReminderSeriesEntity::class, OrionReminderOccurrenceEntity::class, ModelRegistryEntity::class,
     OrionMemoryIndexRow::class, OrionMemoryIndexState::class, OrionSentinelConsent::class,
     OrionSentinelSuggestion::class, OrionSentinelFeedback::class, OrionTranscriptHistoryControl::class,
-    OrionArchivedTranscript::class], version = 14, exportSchema = true)
+    OrionArchivedTranscript::class], version = ORION_DATABASE_VERSION, exportSchema = true)
 abstract class OrionDatabase : RoomDatabase() {
     abstract fun models(): OrionModelRegistryDao
     abstract fun metadata(): OrionStorageMetadataDao

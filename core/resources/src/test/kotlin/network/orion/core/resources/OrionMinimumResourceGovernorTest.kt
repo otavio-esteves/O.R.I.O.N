@@ -51,34 +51,33 @@ class OrionMinimumResourceGovernorTest {
         assertEquals(plan, governor.evaluate().plan)
     }
 
-    @Test fun interactiveConfirmationCoversAllEnergyReadingsButRechecksIndependentRestrictions() {
+    @Test fun interactiveUseSamplesEnergyAndAdmitsEachStageWithoutAConfirmation() {
         val governor = governor(listOf(plan.copy(minimumBatteryPercent = 6, maxThermalStatus = 1)))
-        val yes = OrionPowerChoice.USER_CONFIRMED
-        val normal = OrionPowerChoice.NO_WARNING
-        for (thermal in listOf(2, 3, 4, 5, 6)) {
+        assertTrue(governor.evaluateInteractive().allowed)
+
+        for (thermal in 2..6) {
             sample = healthy().copy(thermalStatus = thermal)
-            assertEquals(OrionResourceBlock.THERMAL, governor.evaluateInteractive(normal).block)
-            assertTrue(governor.evaluateInteractive(yes).allowed)
+            assertEquals(0L, governor.evaluateInteractive().plan?.keepAliveMs)
         }
         for (battery in listOf(20, 6, 5, 1, 0)) {
             sample = healthy().copy(batteryPercent = battery)
-            assertEquals(OrionResourceBlock.BATTERY, governor.evaluateInteractive(normal).block)
-            assertTrue(governor.evaluateInteractive(yes).allowed)
+            assertEquals(0L, governor.evaluateInteractive().plan?.keepAliveMs)
         }
         sample = healthy().copy(powerSave = true)
-        assertEquals(OrionResourceBlock.POWER_SAVER, governor.evaluateInteractive(normal).block)
-        assertTrue(governor.evaluateInteractive(yes).allowed)
+        assertEquals(0L, governor.evaluateInteractive().plan?.keepAliveMs)
         sample = healthy().copy(batteryPercent = null, thermalStatus = null, powerSave = null)
-        assertFalse(governor.evaluateInteractive(normal).allowed)
-        assertTrue(governor.evaluateInteractive(yes).allowed)
+        assertEquals(0L, governor.evaluateInteractive().plan?.keepAliveMs)
+
         sample = sample!!.copy(foreground = false)
-        assertEquals(OrionResourceBlock.BACKGROUND, governor.evaluateInteractive(yes).block)
+        assertEquals(OrionResourceBlock.BACKGROUND, governor.evaluateInteractive().block)
         sample = healthy().copy(batteryPercent = 0, thermalStatus = 6, memoryPressure = OrionMemoryPressure.CRITICAL)
-        assertEquals(OrionResourceBlock.MEMORY_PRESSURE, governor.evaluateInteractive(yes).block)
+        assertEquals(OrionResourceBlock.MEMORY_PRESSURE, governor.evaluateInteractive().block)
         sample = healthy().copy(thermalStatus = 6, aggregateAppMemoryBytes = 1_499)
-        assertEquals(OrionResourceBlock.MEMORY_BUDGET, governor.evaluateInteractive(yes).block)
+        assertEquals(OrionResourceBlock.MEMORY_BUDGET, governor.evaluateInteractive().block)
         sample = healthy().copy(memoryPressure = OrionMemoryPressure.UNKNOWN)
-        assertEquals(OrionResourceBlock.OBSERVATION_INVALID, governor.evaluateInteractive(yes).block)
+        assertEquals(OrionResourceBlock.OBSERVATION_INVALID, governor.evaluateInteractive().block)
+        sample = healthy().copy(recentExits = listOf(ProcessExitSignal(3, clock.wall, ProcessExitKind.LOW_MEMORY)))
+        assertEquals(OrionResourceBlock.MEMORY_EXIT, governor.evaluateInteractive().block)
     }
 
     private fun denied(governor: OrionMinimumResourceGovernor, reason: OrionResourceBlock? = null) {

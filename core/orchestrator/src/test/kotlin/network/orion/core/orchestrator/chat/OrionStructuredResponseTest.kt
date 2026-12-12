@@ -7,6 +7,14 @@ import org.junit.Test
 class OrionStructuredResponseTest {
     private val id = UUID.randomUUID()
     private fun parse(json: String) = OrionStructuredResponse.parse(json, id, id)
+    @Test fun repeatedExpressionWithModelPunctuationIsNotAResult() {
+        val request = "Dois mais dois"
+        for (echo in listOf("Dois mais dois.", "Quanto é 2 + 2?", "2 + 2.")) {
+            assertNull(OrionStructuredResponse.plainTextMessage(echo, request))
+        }
+        assertEquals("Dois mais dois é quatro.", OrionStructuredResponse.plainTextMessage("Dois mais dois é quatro.", request)?.text)
+    }
+
     @Test fun closedToolsNormalizeButNeverAcceptModelAuthority() {
         val proposal = parse("""{"type":"tool","skill":"task.create","arguments":{"title":" cafe\u0301 "}}""") as OrionChatResponse.CreateProposal
         assertEquals("café", proposal.command.title)

@@ -140,7 +140,7 @@ jobs:
       - name: Initialize an explicit not-run report
         run: |
           mkdir -p "$RUNNER_TEMP/orion-chat-ui"
-          printf '%s\n' '{"environment":"ANDROID_EMULATOR","result":"NOT_RUN","reason":"EMULATOR_OR_RUNNER_NOT_STARTED","expected":11,"started":0,"passed":0,"failed":0,"skipped":0}' > "$RUNNER_TEMP/orion-chat-ui/summary.json"
+          printf '%s\n' '{"environment":"ANDROID_EMULATOR","result":"NOT_RUN","reason":"EMULATOR_OR_RUNNER_NOT_STARTED","expected":13,"started":0,"passed":0,"failed":0,"skipped":0}' > "$RUNNER_TEMP/orion-chat-ui/summary.json"
       - name: Enable KVM on the disposable host runner
         run: |
           printf '%s\n' 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-orion-chat-kvm.rules

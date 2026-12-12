@@ -4,7 +4,16 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 object OrionDatabaseMigrations {
-    val ALL: Array<Migration> get() = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)
+    val ALL: Array<Migration> get() = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
+
+    val MIGRATION_14_15: Migration = object : Migration(14, 15) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            db.execSQL("CREATE INDEX index_orion_tasks_createdAt_taskId ON orion_tasks (createdAt DESC, taskId ASC)")
+            db.execSQL("CREATE INDEX index_orion_reminders_createdAt_reminderId ON orion_reminders (createdAt DESC, reminderId ASC)")
+            db.execSQL("CREATE INDEX index_orion_timers_createdAt_timerId ON orion_timers (createdAt DESC, timerId ASC)")
+            db.execSQL("CREATE INDEX index_orion_memories_createdAt_memoryId ON orion_memories (createdAt DESC, memoryId ASC)")
+        }
+    }
 
     val MIGRATION_13_14: Migration = object : Migration(13, 14) {
         override fun migrate(db: SupportSQLiteDatabase) {

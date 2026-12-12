@@ -145,7 +145,7 @@ class UpgradePersistenceTest {
                     assertNotEquals(properties.getProperty("pid"), Process.myPid().toString())
                 }
                 assertEquals(properties.getProperty("keyVersion").toInt(), key.version)
-                assertEquals(14, database.openHelper.readableDatabase.version)
+                assertEquals(15, database.openHelper.readableDatabase.version)
                 assertNull(database.sentinel().consent())
                 assertEquals(content, String((taskStore.readContent(ids.getValue("task")) as FieldDecryptionResult.Plaintext).copyBytes()))
                 for (kind in listOf("reminder", "memory")) {

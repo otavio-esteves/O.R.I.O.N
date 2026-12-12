@@ -19,6 +19,8 @@ import network.orion.core.health.CoreReadiness
 import network.orion.core.ingress.*
 import network.orion.core.ipc.*
 import network.orion.core.model.Sensitivity
+import network.orion.core.model.OrionMemoryOrigin
+import network.orion.core.orchestrator.chat.OrionActionStatusQuestion
 import network.orion.core.orchestrator.routing.*
 import network.orion.core.security.OrionFieldEncryption
 import network.orion.core.skills.metadata.tasks.OrionCreateTaskDescriptor
@@ -43,6 +45,7 @@ internal class OrionVoiceIngress(
     private val answerQuestion: suspend (String, UUID, UUID) -> String? = { _, _, _ -> null },
     private val transcriptPreview: OrionVoiceTranscriptPreview? = null,
     private val timeSource: TimeSource = TimeSource.Monotonic,
+    private val foregroundReminder: ((OrionAmbientCommitment) -> String)? = null,
 ) {
     private val router = OrionIntentRouter()
     private val results = LinkedHashMap<UUID, List<VoiceCoreResponse>>()
@@ -132,14 +135,34 @@ internal class OrionVoiceIngress(
                     stopRead(id, turn, OrionVoiceTerminalState.CANCELLED)
                     return@whileOpen null
                 }
-                val reminder = spokenReminder(work.request.sessionId, work.request.text, work.request.capturedAt)
+                val reminder = if (work.watched) spokenReminder(work.request.sessionId, work.request.text, work.request.capturedAt) else null
+                if (reminder == null && work.route is OrionIntentRoute.CognitiveCandidate) {
+                    // The Android assistant window has no foreground reminder registration in MAIN.
+                    // It can recognize a request for handoff, but cannot authorize or retain it.
+                    if (!work.watched && OrionReminderDialogue().interpretSpoken(work.request.text,
+                            work.request.capturedAt, ZoneId.systemDefault()) != null) {
+                        turn.reply = success(id, "Para criar esse lembrete, abra o O.R.I.O.N., toque em Falar e repita o pedido.", false)
+                        turn.work = null
+                        return@whileOpen null
+                    }
+                    val history = transcriptPreview?.conversationBefore(work.request.sessionId).orEmpty()
+                    val memoryReply = if (work.watched) transcriptPreview?.offerMemory(work.request.sessionId, work.request.text) else null
+                    val statusReply = OrionActionStatusQuestion.reply(work.request.text)
+                    (memoryReply ?: statusReply ?: interactiveVoiceAddressReply(work.request.text, history))?.let { reply ->
+                        if (statusReply != null || reply.endsWith('?')) transcriptPreview?.stageExchange(work.request.sessionId,
+                            work.request.text, reply, OrionMemoryOrigin.SYSTEM_DERIVED)
+                        turn.reply = success(id, reply, false)
+                        turn.work = null
+                        return@whileOpen null
+                    }
+                }
                 if (work.allowInference && reminder == null && work.route is OrionIntentRoute.CognitiveCandidate &&
                     conversationScope != null && question == null) {
                     turn.work = null
                     LiveQuestion(id, turn).also { question = it }
                 } else {
                     turn.reply = try {
-                        checkNotNull(replyToRead(id, work.route, work.request.sessionId, reminder))
+                        checkNotNull(replyToRead(id, work.route, work.request.sessionId, reminder, liveTurn = work.watched))
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: RuntimeException) {
@@ -268,19 +291,21 @@ internal class OrionVoiceIngress(
             val prepared = prepareTask(route.intent.arguments)
             success(id, if (prepared) TASK_REVIEW_TEXT else "Abra o O.R.I.O.N. e tente novamente.", prepared)
         } else {
-            replyToRead(id, route, decoded.sessionId, reminder) ?: return LocalIngressDisposition.REJECTED
+            replyToRead(id, route, decoded.sessionId, reminder, liveTurn = false) ?: return LocalIngressDisposition.REJECTED
         }
         remember(id, reply)
         return LocalIngressDisposition.CONSUMED
     }
 
-    private fun replyToRead(id: UUID, route: OrionIntentRoute, sessionId: UUID, reminder: OrionReminderTurn?): List<VoiceCoreResponse>? {
+    private fun replyToRead(id: UUID, route: OrionIntentRoute, sessionId: UUID, reminder: OrionReminderTurn?, liveTurn: Boolean): List<VoiceCoreResponse>? {
         val text = if (reminder is OrionReminderQuestion) {
             reminder.question
-        } else if (reminder == OrionReminderTimeDeclined) {
-            "Certo. Descartei esse horário."
+        } else if (reminder is OrionReminderDeclined) {
+            reminder.message
         } else if (reminder is OrionSpokenReminder) {
-            if (transcriptPreview?.publishReminder(sessionId, reminder) == true) {
+            if (liveTurn && reminder.automaticReminder != null && foregroundReminder != null && transcriptPreview?.watchesReminders(sessionId) == true) {
+                foregroundReminder.invoke(reminder.automaticReminder)
+            } else if (transcriptPreview?.publishReminder(sessionId, reminder) == true) {
                 reminder.reviewMessage
             } else "Abra Voz e repita o pedido de lembrete."
         } else when (route) {

@@ -16,7 +16,7 @@ import kotlinx.coroutines.ensureActive
 internal suspend fun playOrionAmbientPresence(context: Context): Boolean = coroutineScope {
     val manager = context.getSystemService(AudioManager::class.java) ?: return@coroutineScope false
     val playback = async(start = CoroutineStart.LAZY) {
-        playOrionBundledVoiceReply(context, ORION_AMBIENT_PRESENCE_REPLY)
+        speakOrionVoiceReply(context, ORION_AMBIENT_PRESENCE_REPLY, java.util.UUID.randomUUID().toString())
     }
     val focus = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT)

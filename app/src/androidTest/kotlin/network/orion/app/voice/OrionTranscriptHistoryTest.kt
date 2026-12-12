@@ -1,5 +1,6 @@
 package network.orion.app.voice
 
+import network.orion.data.database.ORION_DATABASE_VERSION
 import android.content.Context
 import androidx.room.Room
 import androidx.room.testing.MigrationTestHelper
@@ -54,7 +55,7 @@ class OrionTranscriptHistoryTest {
         migration.createDatabase(name, 13).use {
             it.execSQL("INSERT INTO orion_sentinel_consent (id, enabled, version, evaluationFloor) VALUES (1, 1, 7, 5)")
         }
-        migration.runMigrationsAndValidate(name, 14, true, OrionDatabaseMigrations.MIGRATION_13_14).close()
+        migration.runMigrationsAndValidate(name, ORION_DATABASE_VERSION, true, *OrionDatabaseMigrations.ALL).close()
         val db = openDatabase()
         val history = history(db)
         assertEquals(7L, db.sentinel().consent()?.version)

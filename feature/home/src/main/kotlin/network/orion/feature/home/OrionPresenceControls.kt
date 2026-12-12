@@ -94,6 +94,7 @@ fun OrionPrototypeButton(
     iconOnly: Boolean = false,
     bare: Boolean = false,
     enabled: Boolean = true,
+    compactInsets: Boolean = false,
 ) {
     val c = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(8.dp)
@@ -124,15 +125,15 @@ fun OrionPrototypeButton(
             .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
             .then(desc)
             .padding(
-                start = when { iconOnly -> 0.dp; glyph == OrionGlyph.BACK -> 10.dp; !action && !primary -> 15.dp; else -> 14.dp },
-                end = when { iconOnly -> 0.dp; glyph == OrionGlyph.BACK -> 13.dp; !action && !primary -> 15.dp; else -> 14.dp },
+                start = when { iconOnly -> 0.dp; compactInsets -> 6.dp; glyph == OrionGlyph.BACK -> 10.dp; !action && !primary -> 15.dp; else -> 14.dp },
+                end = when { iconOnly -> 0.dp; compactInsets -> 6.dp; glyph == OrionGlyph.BACK -> 13.dp; !action && !primary -> 15.dp; else -> 14.dp },
             ),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OrionGlyphIcon(glyph, if (iconOnly || action) 19.dp else 17.dp, fg)
         if (!iconOnly) {
-            Spacer(Modifier.width(if (action) 8.dp else if (glyph == OrionGlyph.BACK) 6.dp else 7.dp))
+            Spacer(Modifier.width(if (compactInsets) 5.dp else if (action) 8.dp else if (glyph == OrionGlyph.BACK) 6.dp else 7.dp))
             Text(
                 label,
                 style =

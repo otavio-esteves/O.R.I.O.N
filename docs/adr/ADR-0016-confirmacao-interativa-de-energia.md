@@ -1,6 +1,6 @@
 # ADR-0016 — Confirmação de recursos em um pedido interativo
 
-**Estado** · Aceito pelo usuário para implementação na prévia do Galaxy S21.
+**Estado** · Decisão histórica da prévia do Galaxy S21. A confirmação de energia por pedido, seu canal de voz e o redirecionamento do assistente foram substituídos pelo [aviso de abertura do ADR-0020](ADR-0020-aviso-de-energia-na-abertura.md).
 
 A política atual do S21 permite ao Cortex trabalhar a partir de 6% de carga, até o estado térmico leve, e bloqueia a geração quando o economizador de energia está ativo. A interface precisa avisar o titular sobre bateria baixa ou aquecimento e oferecer a decisão para o pedido que está na tela.
 

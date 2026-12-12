@@ -61,6 +61,17 @@ class OrionVoiceActivityDetectionTest {
         assertTrue(windows.all { it.count() <= OrionVoiceActivityDetection.maxSamples })
     }
 
+    @Test fun aPauseAtEightSecondsDoesNotLeaveOnlyTrailingSilenceForWhisper() {
+        val limit = OrionVoiceActivityDetection.maxSamples
+        val frame = OrionVoiceActivityDetection.frameSamples
+        val pcm = ShortArray(limit + frame) { if (it < limit - frame) 900 else 0 }
+        val windows = OrionVoiceActivityDetection.whisperWindows(pcm)
+        assertEquals(2, windows.size)
+        assertTrue("The final decode needs part of the utterance", windows.last().any { pcm[it] != 0.toShort() })
+        assertEquals(pcm.size, windows.sumOf { it.count() })
+        assertEquals(windows.first().last + 1, windows.last().first)
+    }
+
     @Test fun steadyTonesAndModulatedNoiseStayOutOfStt() {
         for (audio in listOf(
             harmonicSignal(pitchHz = 150, modulation = 0.0),

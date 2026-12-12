@@ -14,6 +14,13 @@
 -keep,allowobfuscation class network.orion.data.actions.OrionActionStore { *; }
 -keep,allowobfuscation class network.orion.data.actions.ActionReadResult** { *; }
 -keep,allowobfuscation class network.orion.data.actions.StoredAction { *; }
+# The separate chat test APK reads durable memory before and after confirmation.
+-keep,allowobfuscation class network.orion.app.memories.OrionMemoryKernel {
+    network.orion.data.memory.OrionMemoryQuery getQuery();
+}
+-keep,allowobfuscation class network.orion.data.memory.OrionMemoryQuery {
+    network.orion.core.queries.memories.MemoryPage get(network.orion.core.queries.memories.GetMemories);
+}
 -keep,allowobfuscation class network.orion.app.ai.OrionCortexClient { *; }
 -keep,allowobfuscation class network.orion.app.chat.** { *; }
 -keep,allowobfuscation class network.orion.core.orchestrator.chat.** { *; }

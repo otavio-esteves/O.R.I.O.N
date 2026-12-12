@@ -3,10 +3,11 @@ package network.orion.core.queries.reminders
 import java.time.Instant
 import java.util.Collections
 import java.util.UUID
+import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.Query
 
-/** Stable UUID cursor. A query never drains ingress or changes reminder state. */
-data class GetReminders(val after: UUID? = null, val limit: Int = 50) : Query<ReminderPage> {
+/** This query never drains ingress or changes reminder state. */
+data class GetReminders(val after: OrionRecordCursor? = null, val limit: Int = 50) : Query<ReminderPage> {
     init { require(limit in 1..100) }
 }
 
@@ -22,9 +23,14 @@ class ReminderSummary(val reminderId: UUID, val title: String?, val state: Remin
     override fun toString() = "ReminderSummary(<redacted>)"
 }
 
-class ReminderPage(items: List<ReminderSummary>, val next: UUID?) {
+class ReminderPage(items: List<ReminderSummary>, val next: OrionRecordCursor?) {
     val items: List<ReminderSummary> = Collections.unmodifiableList(ArrayList(items))
-    init { require(items.size <= 100); require(next == null || items.lastOrNull()?.reminderId == next) }
+    init {
+        require(items.size <= 100)
+        require(next == null || items.lastOrNull()?.let {
+            it.reminderId == next.id && it.createdAt?.toEpochMilli() == next.createdAtMillis
+        } == true)
+    }
     override fun toString() = "ReminderPage(<redacted>)"
 }
 

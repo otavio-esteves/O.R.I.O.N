@@ -22,6 +22,7 @@ import network.orion.core.commands.memories.*
 import network.orion.core.model.OrionMemoryOrigin
 import network.orion.core.model.OrionMemoryProvenance
 import network.orion.core.orchestrator.memories.*
+import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.memories.*
 
 /** User-declared personal statements only. Unsubmitted drafts remain transient. */
@@ -43,7 +44,7 @@ fun MemoriesScreen(gateway: MemoryGateway, recoveryVersion: Instant? = null, ini
     var allowSearchIndex by remember { mutableStateOf(false) }
     var submission by remember { mutableStateOf<CreateMemory?>(null) }
     var rows by remember { mutableStateOf<List<MemorySummary>?>(null) }
-    var next by remember { mutableStateOf<UUID?>(null) }
+    var next by remember { mutableStateOf<OrionRecordCursor?>(null) }
     var searchText by remember { mutableStateOf("") }
     var activeSearch by remember { mutableStateOf<String?>(null) }
     var searchNext by remember { mutableStateOf<MemorySearchCursor?>(null) }
@@ -133,6 +134,35 @@ fun MemoriesScreen(gateway: MemoryGateway, recoveryVersion: Instant? = null, ini
             }
         }
         message?.let { feedback -> item { Text(feedback, color = MaterialTheme.colorScheme.onSurfaceVariant) } }
+        if (recordId == null) item {
+            OutlinedTextField(value = searchText, onValueChange = { searchText = it.take(256) },
+                label = { Text("Buscar memórias") }, singleLine = true, enabled = !busy,
+                trailingIcon = {
+                    TextButton(enabled = !busy && searchText.isNotBlank(), onClick = {
+                        val query = searchText
+                        if (runCatching { SearchMemories(query) }.isFailure) message = "Digite termos válidos para a busca."
+                        else run { activeSearch = query; message = null; reload() }
+                    }) { Text("Buscar") }
+                }, modifier = Modifier.fillMaxWidth())
+            if (activeSearch != null) TextButton(enabled = !busy, onClick = {
+                run { activeSearch = null; searchText = ""; message = null; reload() }
+            }) { Text("Limpar busca") }
+        }
+        if (selected.isNotEmpty()) item {
+            TextButton(enabled = !busy, onClick = { run {
+                val targets = rows.orEmpty().filter { it.memoryId in selected }
+                val queued = targets.count { row ->
+                    gateway.change(ForgetMemory(row.memoryId, row.version, UUID.randomUUID(), UUID.randomUUID())) == MemoryStatusResult.QUEUED
+                }
+                message = when (queued) {
+                    0 -> "Nenhum pedido de esquecimento recebido."
+                    1 -> "Falta confirmar o esquecimento de uma memória."
+                    else -> "Falta confirmar o esquecimento de $queued memórias, uma por vez."
+                }
+                selected = emptySet()
+                reload()
+            } }) { Text(if (selected.size == 1) "Revisar esquecimento de 1 memória" else "Revisar esquecimento de ${selected.size} memórias") }
+        }
         if (pending.isNotEmpty()) item {
             Text("Aguardando sua confirmação", modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.titleMedium)
@@ -192,35 +222,6 @@ fun MemoriesScreen(gateway: MemoryGateway, recoveryVersion: Instant? = null, ini
                     modifier = Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium)
                 TextButton(enabled = !busy, onClick = { run { gateway.processPending(); reload() } }) { Text("Atualizar") }
             }
-        }
-        if (recordId == null) item {
-            OutlinedTextField(value = searchText, onValueChange = { searchText = it.take(256) },
-                label = { Text("Buscar memórias") }, singleLine = true, enabled = !busy,
-                trailingIcon = {
-                    TextButton(enabled = !busy && searchText.isNotBlank(), onClick = {
-                        val query = searchText
-                        if (runCatching { SearchMemories(query) }.isFailure) message = "Digite termos válidos para a busca."
-                        else run { activeSearch = query; message = null; reload() }
-                    }) { Text("Buscar") }
-                }, modifier = Modifier.fillMaxWidth())
-            if (activeSearch != null) TextButton(enabled = !busy, onClick = {
-                run { activeSearch = null; searchText = ""; message = null; reload() }
-            }) { Text("Limpar busca") }
-        }
-        if (selected.isNotEmpty()) item {
-            TextButton(enabled = !busy, onClick = { run {
-                val targets = rows.orEmpty().filter { it.memoryId in selected }
-                val queued = targets.count { row ->
-                    gateway.change(ForgetMemory(row.memoryId, row.version, UUID.randomUUID(), UUID.randomUUID())) == MemoryStatusResult.QUEUED
-                }
-                message = when (queued) {
-                    0 -> "Nenhum pedido de esquecimento recebido."
-                    1 -> "Falta confirmar o esquecimento de uma memória."
-                    else -> "Falta confirmar o esquecimento de $queued memórias, uma por vez."
-                }
-                selected = emptySet()
-                reload()
-            } }) { Text(if (selected.size == 1) "Revisar esquecimento de 1 memória" else "Revisar esquecimento de ${selected.size} memórias") }
         }
         if (rows?.isEmpty() == true && !busy) item {
             Text(if (recordId != null) "Esta memória já não está disponível." else if (activeSearch == null) "Você ainda não guardou nenhuma memória." else "Nenhuma memória encontrada para essa busca.",

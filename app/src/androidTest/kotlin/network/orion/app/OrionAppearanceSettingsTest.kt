@@ -3,6 +3,7 @@ package network.orion.app
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertHeightIsEqualTo
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.assertIsSelected
@@ -90,13 +91,11 @@ class OrionAppearanceSettingsTest {
 
     @Test fun archiveKeepsAdvancedToolsOnTheirTabsAndRemovesDuplicateManagers() {
         compose.openOrionDestination("Memórias")
-        compose.onNodeWithTag("orion_archive").performScrollToNode(hasText("Buscar e selecionar"))
-        compose.onNodeWithText("Buscar e selecionar").performClick()
+        compose.onNodeWithText("Buscar e selecionar").assertIsDisplayed().performClick()
         compose.onNodeWithTag("orion_memories").performScrollToNode(hasText("Buscar memórias"))
         compose.onNodeWithText("O que você quer guardar?").assertDoesNotExist()
         compose.openOrionDestination("Lembretes")
-        compose.onNodeWithTag("orion_archive").performScrollToNode(hasText("Alertas e sugestões"))
-        compose.onNodeWithText("Alertas e sugestões").performClick()
+        compose.onNodeWithText("Alertas e sugestões").assertIsDisplayed().performClick()
         compose.onNodeWithTag("orion_reminders").performScrollToNode(hasText("Permitir alertas exatos"))
         compose.onNodeWithText("Do que você quer se lembrar?").assertDoesNotExist()
         compose.openOrionDestination("Timers")
@@ -106,6 +105,31 @@ class OrionAppearanceSettingsTest {
             compose.onNodeWithText("Gerenciar $category").assertDoesNotExist()
         }
         compose.onNodeWithText("Atualizar arquivo").assertExists()
+    }
+
+    @Test fun newestReminderAndActionsAreVisibleBeforeScrollingAndActionsStayWithinReach() {
+        val today = java.time.LocalDate.of(2026, 12, 4).atStartOfDay(java.time.ZoneOffset.UTC)
+        val records = (0 until 80).map { index ->
+            val entry = OrionHomeEntry(index.toString(), "Lembretes", "Aviso $index", "Lembrete · Pendente",
+                today.toInstant().minusSeconds(index.toLong()))
+            OrionArchiveRecord(entry, reminderTime = today.plusDays(80L - index))
+        }
+        var destination = ""
+        compose.runOnUiThread {
+            compose.activity.setContent {
+                OrionTheme {
+                    OrionArchiveScreen(OrionArchivePage(records, emptyList()), open = { destination = it },
+                        select = {}, complete = {}, tab = "Lembretes")
+                }
+            }
+        }
+        compose.onNodeWithText("Aviso 0").assertIsDisplayed()
+        compose.onNodeWithText("Criar lembrete").assertIsDisplayed()
+        compose.onNodeWithText("Alertas e sugestões").assertIsDisplayed()
+        compose.onNodeWithTag("orion_archive").performScrollToNode(hasText("Aviso 35"))
+        compose.onNodeWithText("Criar lembrete").assertIsDisplayed()
+        compose.onNodeWithText("Alertas e sugestões").assertIsDisplayed().performClick()
+        compose.runOnIdle { assertEquals("ferramentas/Lembretes", destination) }
     }
 
     @Test fun archiveTabsFilterInPlaceAndCreateWithinTheSelectedCategory() {

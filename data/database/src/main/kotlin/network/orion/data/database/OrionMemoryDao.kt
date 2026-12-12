@@ -6,8 +6,11 @@ import androidx.room.Query
 /** Read-only MAIN metadata projection. Mutable writes remain in the owned adapter. */
 @Dao
 abstract class OrionMemoryDao {
-    @Query("SELECT * FROM orion_memories WHERE origin = 'USER_DECLARED' AND userConfirmed = 1 AND sensitivity IN ('PERSONAL', 'SENSITIVE') AND (:after IS NULL OR memoryId > :after) ORDER BY memoryId LIMIT :limit")
-    abstract fun page(after: String?, limit: Int): List<MemoryEntity>
+    @Query("""SELECT * FROM orion_memories WHERE origin = 'USER_DECLARED' AND userConfirmed = 1 AND sensitivity IN ('PERSONAL', 'SENSITIVE')
+        AND createdAt <= :before
+        AND (:afterId IS NULL OR createdAt < :before OR memoryId > :afterId)
+        ORDER BY createdAt DESC, memoryId ASC LIMIT :limit""")
+    abstract fun page(before: Long, afterId: String?, limit: Int): List<MemoryEntity>
     @Query("""SELECT * FROM orion_memories WHERE type = 'CONVERSATIONAL' AND sensitivity = 'SENSITIVE'
         AND origin = 'SYSTEM_DERIVED' AND status = 'ACTIVE'
         ORDER BY createdAt DESC, memoryId LIMIT :limit""")

@@ -5,6 +5,7 @@ import java.nio.ByteBuffer
 import java.nio.charset.CodingErrorAction
 import java.util.UUID
 import network.orion.core.commands.timers.*
+import network.orion.core.queries.OrionRecordCursor
 import network.orion.core.queries.timers.*
 import network.orion.core.security.*
 import network.orion.data.database.OrionDatabase
@@ -13,9 +14,11 @@ import org.json.JSONObject
 /** MAIN-only read adapter. Legacy opaque/corrupt content stays explicitly unreadable. */
 class OrionTimerQuery(private val database: OrionDatabase, private val encryption: OrionFieldEncryption, private val clock: network.orion.core.time.OrionClock) : TimerQuery {
     override fun get(request: GetTimers): TimerPage {
-        val rows = database.timers().page(request.after?.toString(), request.limit + 1)
+        val after = request.after
+        val rows = database.timers().page(after?.createdAtMillis ?: Long.MAX_VALUE, after?.id?.toString(), request.limit + 1)
         val selected = rows.take(request.limit).map(::select)
-        return TimerPage(selected, if (rows.size > request.limit) selected.last().timerId else null)
+        val next = if (rows.size > request.limit) OrionRecordCursor(rows[request.limit - 1].createdAt, selected.last().timerId) else null
+        return TimerPage(selected, next)
     }
 
     fun get(request: GetTimerStatus): TimerSummary? = find(request.timerId)
