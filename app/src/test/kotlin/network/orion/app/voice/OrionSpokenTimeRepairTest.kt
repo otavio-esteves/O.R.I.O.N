@@ -16,6 +16,29 @@ class OrionSpokenTimeRepairTest {
     private val heard = "Saiam às seis e meia da tarde."
     private fun speak(text: String) = dialogue.interpretSpoken(text, now, zone)
 
+    @Test fun informalErrandRetainsItsPurposeAndTimeAcrossTurns() {
+        val request = "Poxa, eu preciso, cara, ir ao mercado depois do trabalho!"
+        assertTrue(speak(request) is OrionReminderQuestion)
+        val answer = speak("Ah, saio às dezoito e cinquenta e cinco, porra.") as OrionSpokenReminder
+        assertEquals(Instant.parse("2026-11-29T21:55:00Z"), answer.automaticReminder?.startsAt)
+        assertNull(speak("Poxa, eu não preciso ir ao mercado depois do trabalho."))
+    }
+
+    @Test fun discourseMarkersDoNotChangeOwnershipTimeOrAuthorizeAnAnswer() {
+        val phrase = "Pô, Orion, tenho uma reunião, cara, às 11:30, me avise quinze minutos antes, porra!"
+        val reminder = speak(phrase) as OrionSpokenReminder
+        assertEquals(Instant.parse("2026-11-29T14:15:00Z"), reminder.civilTime?.toInstant())
+        assertNull(OrionAmbientCommitment.parseForReview(phrase, now, zone))
+        assertTrue(speak("Caramba! Tem uma reunião, porra, às onze e meia.") is OrionReminderQuestion)
+        assertNull(speak("Porra, sim."))
+        assertTrue(speak("Ah, tenho uma reunião às onze e meia?") is OrionReminderQuestion)
+        assertTrue(speak("Não.") is OrionReminderDeclined)
+        assertNull(speak("Então, tenho uma reunião às onze e meia."))
+        assertNull(speak("Não tem uma reunião duas e meia."))
+        assertTrue(speak("Putz, tenho uma consulta.") is OrionReminderQuestion)
+        assertTrue(speak("Ah, às quinze horas, cara.") is OrionSpokenReminder)
+    }
+
     @Test fun aFragmentWithNoOwnerCanOnlyOfferTheAppointmentForConfirmation() {
         val fragment = "Em uma consulta amanhã ao meio-dia."
         val question = speak(fragment) as OrionReminderQuestion

@@ -26,6 +26,18 @@ class OrionIntentRouterTest {
             "tarefas pendentes", "bateria??", "bateria!", "minhas tarefas.?", "listar\u00a0tarefas"))
             assertTrue("Whole-expression negative", router.route(input(text)) is OrionIntentRoute.CognitiveCandidate)
     }
+    @Test fun conversationalOpeningsApplyToFinalRequestsOnlyAndKeepArgumentsLiteral() {
+        val voice = OrionRoutingSource.VOICE_FINAL
+        val phrase = "Ah, Orion, pô, como tá a bateria?"
+        assertTrue(router.route(input(phrase, voice)) is OrionIntentRoute.BatteryQuery)
+        assertTrue(router.route(input(phrase, voice, false)) is OrionIntentRoute.AwaitingFinalInput)
+        assertTrue(router.route(input(phrase, OrionRoutingSource.EXTERNAL_CONTENT)) is OrionIntentRoute.Rejected)
+        assertTrue(router.route(input("Porra, não listar tarefas")) is OrionIntentRoute.CognitiveCandidate)
+        assertTrue(router.route(input("Oi, Orion, minhas tarefas?")) is OrionIntentRoute.TaskList)
+        val title = "ligar para o cara, porra!"
+        val route = router.route(input("Caramba, crie uma tarefa para $title", voice)) as OrionIntentRoute.TaskCreation
+        assertEquals(title, route.intent.arguments.title)
+    }
     @Test fun queryPunctuationNeverChangesALiteralTaskTitle() {
         for (title in listOf("Comprar pão?", "Comprar pão.", "não liste minhas tarefas", "bateria? e apagar tudo")) {
             val route = router.route(input("criar tarefa: $title")) as OrionIntentRoute.TaskCreation

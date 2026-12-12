@@ -13,6 +13,7 @@ import network.orion.app.voice.OrionAmbientCommitment.Kind
 import network.orion.app.voice.OrionCommitmentInterpretation.NeedsTime
 import network.orion.app.voice.OrionCommitmentInterpretation.Ready
 import network.orion.app.voice.OrionCommitmentInterpretation.Unrecognized
+import network.orion.core.orchestrator.routing.withoutConversationalOpening
 
 /** Each word must belong to the commitment, a civil date/time or a single named participant. */
 internal object OrionCommitmentGrammar {
@@ -21,10 +22,37 @@ internal object OrionCommitmentGrammar {
     private val spaces = Regex(" +")
     private val accents = Regex("\\p{M}+")
     private val interjection = pattern("^(?:putz|nossa|caramba)[,!] ")
-    private val interactiveOpening = pattern("^(?:cara|putz|nossa|caramba)[,.!]? +")
     private val pauseBeforeTime = pattern("""[.,] +(?=[àa]s? |(?:ao )?meio[- ]dia\b|\d{1,2}(?:h(?:\d{2})?|:\d{2})\b)""")
     private val correction = pattern(",? (?:quer dizer|melhor dizendo|na verdade),? |, n[ãa]o, ")
     private val noun = "(?:reuni[ãa]o|compromisso|consulta)"
+    private val aside = pattern(
+        """(?<!\bcom)(?<!\bcom [ao])[,!.…]* (?:ah|ahn|hum|p[oô]|poxa|putz|caramba|cara|mano|meu deus|""" +
+            """tipo assim|porra|caralho|cacete|merda|droga|puta merda|puta que pariu)[,.!…]*(?= |$)""",
+    )
+    private val restart = pattern("""\b(eu|tenho|uma?|[àa]s)[,…]? +\1\b""")
+    private val emphaticArticle = pattern("""\b(?:(?:a|uma) (?:porra|merda|droga) d(?:e uma|e|a)|uma puta) (?=$noun\b)""")
+    private val emphasis = pattern("""\b($noun) (?:do caralho|de merda)\b""")
+    private val future = pattern("""\bvou ter (?=(?:uma? )?$noun\b)""")
+    private val midDate = pattern("""\b((?:eu )?(?:tenho|vou ter)) (hoje|amanh[ãa]) (?=(?:uma? )?$noun\b)""")
+    private val scheduled = pattern("""\b($noun) (?:(?:est[áa]|t[áa]) )?marcad[ao] (?:(?:para|pra) |(pras) )?""")
+    private val spacedClock = pattern("""\b(\d{1,2}) *([h:]) *(\d{2})\b""")
+
+    /** A reading for the closed interactive grammar only. Keep the original for display,
+     * literal titles, yes/no answers and every ambient source. Unknown words still block a match. */
+    fun interactivePhrase(text: String): String? {
+        val phrase = withoutConversationalOpening(clean(text) ?: return null)
+        return phrase.replace(emphaticArticle, "uma ")
+            .replace(emphasis, "$1")
+            .replace(aside, "")
+            .replace(restart, "$1")
+            .replace(midDate, "$2 $1 ")
+            .replace(future, "tenho ")
+            .replace(scheduled) { it.groupValues[1] + if (it.groups[2] == null) " " else " às " }
+            .replace(spacedClock, "$1$2$3")
+            .replace(alternateFourteen, "catorze")
+            .replace(minutePhrase, ::numericMinutes)
+    }
+
     private val declaration = pattern("^(?:(?:eu )?tenho (?:um(?:a)? )?|(?:minha|meu) )($noun)(?= |$)")
     private val impersonal = pattern("^tem (?:um(?:a)? )?($noun)(?= |$)")
     private val shorthand = pattern("^($noun)(?= |$)")
@@ -91,11 +119,13 @@ internal object OrionCommitmentGrammar {
         workEndsAt: LocalTime? = null,
         spoken: Boolean = false,
     ): OrionCommitmentInterpretation {
-        val (utterance, minutes) = if (source == Source.INTERACTIVE) splitLead(text) else text to null
-        val clean = clean(utterance) ?: return Unrecognized
+        val (clean, minutes) = if (source == Source.INTERACTIVE) {
+            splitLead(interactivePhrase(text) ?: return Unrecognized)
+        } else (clean(text) ?: return Unrecognized) to null
         // ASR can punctuate a pause before the time within one final observation.
         val phraseText = if (source != Source.ATTRIBUTED) clean.replace(pauseBeforeTime, " ") else clean
-        val parts = phraseText.replaceFirst(if (source == Source.INTERACTIVE) interactiveOpening else interjection, "").split(correction, limit = 3)
+        val statement = if (source == Source.INTERACTIVE) phraseText else phraseText.replaceFirst(interjection, "")
+        val parts = statement.split(correction, limit = 3)
         if (parts.size > 2) return Unrecognized
         val schedule = Schedule(null, spoken)
         var phrase = readPrefix(parts.first(), source, schedule)
@@ -339,6 +369,24 @@ internal object OrionCommitmentGrammar {
         "vinte", "vinte e uma", "vinte e duas", "vinte e três")
     private val hourNumbers = hours.mapIndexed { index, hour -> fold(hour) to index }.toMap()
     private val words = hours.asReversed().joinToString("|").replace("três", "tr[eê]s")
+    private val minuteNumbers = buildMap {
+        val units = listOf("", "um", "dois") + hours.subList(3, 10)
+        (units + hours.subList(10, 20)).forEachIndexed { n, word -> if (n > 0) put(fold(word), n) }
+        put("quatorze", 14)
+        listOf("vinte", "trinta", "quarenta", "cinquenta").forEachIndexed { i, ten ->
+            units.forEachIndexed { j, unit -> put(if (j == 0) ten else "$ten e " + fold(unit), (i + 2) * 10 + j) }
+        }
+    }
+    private val minutePhrase = pattern(
+        """\b($words|\d{1,2}|meio[- ]dia)( horas?)? e ((?:(?:vinte|trinta|quarenta|cinquenta) e )?[\p{L}]+)(?= |,|$)""",
+    )
+    private fun numericMinutes(match: MatchResult): String {
+        val (hour, unit, minute) = match.destructured
+        val value = minuteNumbers[fold(minute)] ?: return match.value
+        // "Vinte e três" alone is 23:00. "Vinte horas e três" is 20:03.
+        if (hour.equals("vinte", true) && unit.isEmpty() && value == 3) return match.value
+        return "$hour$unit e $value"
+    }
     private val alternateFourteen = pattern("""\bquatorze\b""")
     private val personalMeetingPause = pattern("""^((?:eu )?tenho (?:uma )?reuni[ãa]o|minha reuni[ãa]o)[,.] +(?=(?:$words|\d{1,2})\b)""")
     private val CLOCK_DISPLAY = DateTimeFormatter.ofPattern("HH:mm")
