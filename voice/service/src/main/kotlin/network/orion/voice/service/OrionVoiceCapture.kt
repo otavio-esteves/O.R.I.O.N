@@ -206,8 +206,8 @@ internal class OrionVoiceCapture(
                     if (preferred != null) {
                         val text = try {
                             optionalRecognition { duringNativeWork { preferred.transcribe(pcm) } }
-                        } catch (_: OrionUncertainClock) {
-                            // Two readings disagree on the clock. End the turn without submitting a guess.
+                        } catch (_: OrionUncertainSpeech) {
+                            // Never send an unresolved time, question or negation to a fallback.
                             return@withContext null
                         }
                         if (!text.isNullOrBlank()) {

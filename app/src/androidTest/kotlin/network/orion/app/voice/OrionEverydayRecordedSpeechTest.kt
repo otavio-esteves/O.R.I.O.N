@@ -26,7 +26,8 @@ class OrionEverydayRecordedSpeechTest {
         assumeTrue(profile == "clock_readings")
         for (short in listOf(true, false)) {
             withRecordedSpeech(profile, short) { decode, _, _ ->
-                for (clip in listOf("duas-e-meia-meeting", "doze-e-meia-meeting", "quatro-e-meia-meeting")) decode(clip)
+                for (clip in listOf("duas-e-meia-meeting", "doze-e-meia-meeting", "quatro-e-meia-meeting",
+                    "duas-e-meia-negated", "duas-e-meia-question")) decode(clip)
             }
         }
     }
@@ -245,6 +246,8 @@ private fun measureClockReadings(recognizer: Closeable, name: String, pcm: Float
     }
     val ordinary = measure("original", pcm)
     if (!short) return ordinary
+    val padded = pcm.copyOf(pcm.size + 3200)
+    try { measure("tail_200ms", padded) } finally { padded.fill(0f) }
     val clock = Class.forName("network.orion.voice.service.OrionClockReadingKt")
     val fir = clock.getMethod("smoothSpeech", FloatArray::class.java).invoke(null, pcm) as FloatArray
     try { measure("fir", fir) } finally { fir.fill(0f) }

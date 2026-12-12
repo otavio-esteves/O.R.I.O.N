@@ -7,6 +7,40 @@ class OrionClockReadingTest {
     private val pcm = floatArrayOf(0f, 1f, 0f, -1f)
     private val original = "Tem uma reunião, 12h30."
 
+    @Test fun recoversLostNegationAndQuestionOnlyFromTwoAcousticReadings() {
+        val statement = "Tem uma reunião duas e meia."
+        val question = "Tem uma reunião duas e meia?"
+        for ((first, other) in listOf(
+            "Então, tem uma reunião, duas e meia." to "Não tem uma reunião duas e meia.",
+            "Então crie uma tarefa para hoje." to "Não crie uma tarefa para hoje.",
+            statement to question,
+        )) {
+            val audio = mutableListOf<FloatArray>()
+            assertEquals(other, rereadShortStatement(first, pcm) {
+                audio.add(it)
+                if (audio.size == 1) other else other.replace("reunião ", "reunião, ")
+            })
+            assertEquals(pcm.size + 3200, audio.first().size)
+            assertEquals(2, audio.size)
+            assertTrue(audio.all { samples -> samples.all { it == 0f } })
+            assertArrayEquals(floatArrayOf(0f, 1f, 0f, -1f), pcm, 0f)
+        }
+    }
+
+    @Test fun neverAssertsTheOppositeOrSubstitutesAChangedArgument() {
+        for (first in listOf("Não tenho reunião duas e meia.", "Tem reunião amanhã?", "Orion.", "Bateria.")) {
+            assertNull(rereadShortStatement(first, pcm) { error("Unexpected reread") })
+        }
+        val first = "Tenho uma reunião às onze e meia."
+        assertNull(rereadShortStatement(first, pcm) { first })
+        for (other in listOf(first, null, "Tenho uma reunião às doze e meia?")) {
+            val readings = listOf("Tenho uma reunião às onze e meia?", other).iterator()
+            assertThrows(OrionUncertainSpeech::class.java) {
+                optionalRecognition { rereadShortStatement(first, pcm) { readings.next() } }
+            }
+        }
+    }
+
     @Test fun acceptsAnHourSpokenInBothAcousticReadings() {
         val audio = mutableListOf<FloatArray>()
         val heard = "Tem uma reunião, duas e meia."
@@ -14,6 +48,16 @@ class OrionClockReadingTest {
         assertArrayEquals(floatArrayOf(.25f, .5f, 0f, -.5f), audio[0], 0f)
         assertTrue(audio[1].size > pcm.size)
         assertArrayEquals(floatArrayOf(0f, 1f, 0f, -1f), pcm, 0f)
+    }
+
+    @Test fun checksTheSameHourAcrossDigitalAndSpokenFormats() {
+        val revised = "Tem uma reunião, 2h30."
+        val readings = listOf(revised, "Tem uma reunião duas e meia.").iterator()
+        assertEquals(revised, rereadNumericHalfHour(original, pcm) { readings.next() })
+        assertThrows(OrionUncertainClock::class.java) {
+            val uncertain = listOf(revised, original).iterator()
+            rereadNumericHalfHour(original, pcm) { uncertain.next() }
+        }
     }
 
     @Test fun keepsTheClockIfTheOtherReadingDisagreesOrChangesTheRestOfTheUtterance() {

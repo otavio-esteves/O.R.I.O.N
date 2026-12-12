@@ -156,7 +156,10 @@ internal object OrionParakeet {
                 val ordinary = decode(samples)
                 // The user can resume speaking after the first pause used for model preparation.
                 if (!shortTurn || pcm.size > OrionVoiceActivityDetection.sampleRate * 4) return ordinary
-                if (portugueseWeights) rereadNumericHalfHour(ordinary, samples) { decode(it) }?.let { return it }
+                if (portugueseWeights) {
+                    rereadShortStatement(ordinary, samples) { decode(it) }?.let { return it }
+                    rereadNumericHalfHour(ordinary, samples) { decode(it) }?.let { return it }
+                }
                 if (ordinary != null && needsPresenceReading(ordinary, pcm.size)) {
                     return rereadPresence(ordinary) { decode(samples, addressAlternatives) }
                 }
