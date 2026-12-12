@@ -83,3 +83,20 @@ O nono teste no emulador exercitou a interface de Chat. Depois de criar o lembre
 Houve também uma tentativa com o botão Falar e a entrada de microfone virtual do emulador. A fonte privada reproduziu o PCM sintético e o Android abriu o microfone. A interface também retornou “Não consegui entender a fala” nesse ensaio. A criação pelo microfone virtual ficou sem comprovação. Os nove testes acima cobrem o caminho a partir do PCM ou do texto final.
 
 Às 17h05 de 4 de dezembro, o Galaxy S21 SM-G991B (Android 15, API 35, arm64) recebeu a prévia corrigida por depuração sem fio. O APK instalado teve o mesmo SHA-256 da prévia acima. Os quatro testes das quatro e meia passaram no aparelho em 5,777 s. O reconhecedor local transcreveu o clipe como “Tem uma reunião 4h30.”. O diálogo perguntou se o usuário queria o aviso. Com o relógio de teste às 10h e após a resposta afirmativa, o banco temporário registrou um único aviso às 16h20 para a reunião das 16h30. O turno pessoal com “tenho” criou o aviso diretamente, e a entrada com “4h6” exigiu esclarecimento do horário. As quatro regressões de ingresso de voz e persistência também passaram (0,651 s). Os ensaios no S21 começaram no PCM ou no texto final e não mediram a captação da voz do usuário pelo microfone nem a entrega do aviso no horário real.
+
+## Fala espontânea e polaridade em 12 de dezembro de 2026
+
+O estudo [CORAA ASR](https://link.springer.com/article/10.1007/s10579-022-09621-4) descreve fala espontânea em português brasileiro, incluindo hesitações e repetições. Para distinguir um erro acústico de uma falha de interpretação, a rodada separou a transcrição dos clipes, a decisão de reler o áudio e a interpretação do texto final. A normalização para reconhecer um compromisso ocorre apenas no diálogo ativo. Títulos livres e conteúdo de memória mantêm as palavras ditadas.
+
+No host Linux, o ensaio usou Sherpa-ONNX 2.0.3 com Parakeet PT-BR INT8, uma thread e cinco caminhos de busca. Foram comparados cinco clipes Faber de `orion_everyday_stt`, inteiros e com o recorte de energia reproduzido no host. Para cada entrada foram decodificados o original, o áudio filtrado, a fala a 88% da velocidade e o original com 200 ms de silêncio no fim.
+
+| Trecho | Leitura inicial | Evidência |
+| --- | --- | --- |
+| Negação, clipe inteiro | Então, tem uma reunião, duas e meia. | O silêncio no fim e a leitura lenta recuperaram “não”. Com o recorte, a leitura original já preservava a negação. |
+| Pergunta, com e sem recorte | Tem uma reunião duas e meia. | O silêncio no fim e a leitura lenta recuperaram a interrogação sem mudar as palavras. |
+| Duas e meia, com e sem recorte | Tem uma reunião, 12h30. | O filtro e a leitura lenta recuperaram “duas e meia”. |
+| Doze e meia e quatro e meia | Doze e meia e 4h30, respectivamente | Os horários se mantiveram. O sujeito variou entre “tem” e “em” em algumas leituras. |
+
+As releituras usam o mesmo modelo. A concordância entre elas é uma heurística. O fluxo mantém a pergunta sobre a titularidade quando o reconhecedor perde o sujeito. Os testes de texto cobrem a diferença entre declarar, perguntar, negar, citar outra pessoa e corrigir a hora. O perfil instrumentado `clock_readings` inclui os controles de pergunta e negação e a condição `tail_200ms` para repetir o ensaio no Android.
+
+Esses recortes sintéticos não medem a taxa de erro geral, a fala do usuário, a captação pelo microfone nem a latência no aparelho. A releitura acrescenta até duas decodificações nos casos de dúvida sobre a modalidade da frase.

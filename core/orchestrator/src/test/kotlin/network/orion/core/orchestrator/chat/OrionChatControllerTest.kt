@@ -139,10 +139,25 @@ class OrionChatControllerTest {
         assertEquals(0, tasks.lists)
         assertNull(chat.state.value.turns.last().proposal)
 
-        cortex.output = "Quanto é dois mais dois?"
-        chat.send("Quanto é dois mais dois?")
+        cortex.output = "Como funcionam frações?"
+        chat.send("Como funcionam frações?")
         assertTrue(chat.state.value.turns.last().user)
         assertTrue(chat.state.value.canRetry)
+    }
+    @Test fun exactFollowUpsUseTheVerifiedLocalResultAndStopAfterATopicChange() = runBlocking {
+        val cortex = Cortex().apply { promptStyle = OrionChatPromptStyle.PLAIN_TEXT }
+        val tasks = Tasks()
+        val chat = controller(this, tasks, cortex)
+        for ((text, answer) in listOf("Quanto é 14 mais 7?" to "21", "E mais cinco?" to "26", "E vezes 2?" to "52")) {
+            chat.send(text)
+            assertEquals(answer, chat.state.value.turns.last().text)
+            assertEquals(network.orion.core.model.OrionMemoryOrigin.SYSTEM_DERIVED, chat.state.value.turns.last().origin)
+        }
+        assertEquals(0, cortex.configs)
+        assertEquals(0, tasks.creates)
+        chat.showLocalReply("Outra coisa", "52")
+        chat.send("E mais cinco?")
+        assertEquals(1, cortex.calls)
     }
     @Test fun cognitiveCreationIsOnlyAProposalUntilASeparatePrepareGesture() = runBlocking {
         val tasks = Tasks(); val cortex = Cortex().apply { output = """{"type":"tool","skill":"task.create","arguments":{"title":"Comprar pão"}}""" }

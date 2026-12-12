@@ -23,6 +23,25 @@ private val assistantAddress = Regex("""^[oó]rion[,.!]? +""", RegexOption.IGNOR
 /** Remove a leading vocative from an interactive request after validating the original text. */
 fun withoutOrionAddress(text: String): String = text.trimStart().replaceFirst(assistantAddress, "")
 
+// Only a contiguous opening can precede a command. Never scan past other words,
+// question marks or quotes, and never rewrite the arguments or confirmation replies.
+// A lone "então" can be a misheard "não". Do not drop it as an opening.
+private val opening = Regex(
+    """(?:[oó]rion|oi|ol[áa]|ei|ah(?:,? +ent[ãa]o)?|ahn|hum|p[oô]|poxa|putz|caramba|cara|mano|nossa|meu deus|""" +
+        """tipo assim|porra|caralho|cacete|merda|droga|puta merda|puta que pariu)[,.!…]* +""",
+    RegexOption.IGNORE_CASE,
+)
+
+fun withoutConversationalOpening(text: String): String {
+    val phrase = text.trimStart()
+    var start = 0
+    while (start < phrase.length) {
+        val match = opening.matchAt(phrase, start) ?: break
+        start = match.range.last + 1
+    }
+    return phrase.substring(start)
+}
+
 private val please = Regex("""^por favor,? +""", RegexOption.IGNORE_CASE)
 private val politeModal = Regex("""^(?:voc[êe] )?(?:pode|poderia) +(?=(?:adicionar|colocar|incluir|criar|registrar|guardar|anotar|memorizar|lembrar) )""", RegexOption.IGNORE_CASE)
 private val finalQuestionMark = Regex("""\?(?= *$)""")
@@ -30,7 +49,7 @@ private val finalQuestionMark = Regex("""\?(?= *$)""")
 /** A polite request can have one final question mark after a concrete requested operation. */
 fun explicitRequestBody(text: String): String? {
     if (OrionChatInputPolicy.validate(text) != null) return null
-    val phrase = withoutOrionAddress(text).replaceFirst(please, "")
+    val phrase = withoutConversationalOpening(text).replaceFirst(please, "")
     val modal = politeModal.find(phrase)
     val body = if (modal == null) phrase else phrase.substring(modal.value.length).replace(finalQuestionMark, "")
     return body.takeUnless { '?' in it }
@@ -103,7 +122,8 @@ class OrionIntentRouter {
                 else -> error("Raw input policy returned a domain rejection.")
             }
         }
-        val text = input.text.trim()
+        val request = withoutConversationalOpening(input.text)
+        val text = request.trimEnd()
         val command = text.lowercase(Locale.ROOT)
         if (text.isEmpty()) return OrionIntentRoute.Clarification(OrionRoutingClarification.EMPTY_INPUT, input.correlationId)
         val query = queryExpression(command)
@@ -118,12 +138,12 @@ class OrionIntentRouter {
         if (command == "criar tarefa") {
             return OrionIntentRoute.Clarification(OrionRoutingClarification.MISSING_TASK_TITLE, input.correlationId)
         }
-        val colon = input.text.indexOf(':')
+        val colon = request.indexOf(':')
         val title = when {
-            colon >= 0 && input.text.substring(0, colon).trim().lowercase(Locale.ROOT) == "criar tarefa" ->
-                input.text.substring(colon + 1)
+            colon >= 0 && request.substring(0, colon).trim().lowercase(Locale.ROOT) == "criar tarefa" ->
+                request.substring(colon + 1)
             input.source == OrionRoutingSource.VOICE_FINAL && command.startsWith("criar tarefa ") ->
-                input.text.trimStart().substring("criar tarefa ".length)
+                request.substring("criar tarefa ".length)
             input.source == OrionRoutingSource.VOICE_FINAL -> requestedTaskTitle(input.text)
             else -> null
         }

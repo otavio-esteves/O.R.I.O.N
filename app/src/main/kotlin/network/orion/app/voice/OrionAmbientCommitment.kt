@@ -32,7 +32,8 @@ internal sealed interface OrionCommitmentInterpretation {
 
         fun interpretAnswer(answer: String, answeredAt: Instant, spoken: Boolean = false): OrionCommitmentInterpretation {
             if (answeredAt < capturedAt) return Unrecognized
-            val (phrase, specified) = if (leadMinutes != null) OrionCommitmentGrammar.splitLead(answer) else answer to null
+            val timeAnswer = OrionCommitmentGrammar.interactivePhrase(answer) ?: return Unrecognized
+            val (phrase, specified) = if (leadMinutes != null) OrionCommitmentGrammar.splitLead(timeAnswer) else timeAnswer to null
             val minutes = specified ?: leadMinutes
             if (spoken && personalMeeting && morningChoice == null) {
                 OrionCommitmentGrammar.spokenMeetingClockAnswer(phrase, date, capturedAt, zone, checkNotNull(minutes))?.let {

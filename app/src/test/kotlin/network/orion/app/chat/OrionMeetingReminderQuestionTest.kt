@@ -17,6 +17,12 @@ class OrionMeetingReminderQuestionTest {
     private val zone = ZoneId.of("America/Sao_Paulo")
     private fun parse(text: String) = OrionMeetingReminderQuestion.parse(text, now, zone)
 
+    @Test fun informalMeetingQuestionsRemainQueries() {
+        assertNotNull(parse("Pô, Orion, tenho, porra, uma reunião às 11:30?"))
+        assertNull(parse("Pô, eu não tenho uma reunião às 11:30?"))
+        assertNull(parse("Ela disse que tenho uma reunião às 11:30?"))
+    }
+
     @Test fun looksUpTheSameNoticeAsTheAffirmativeAndReportsTheStoredAlertTime() = runBlocking {
         val question = checkNotNull(parse("Orion, tenho uma reunião quatro e meia?"))
         val notice = OrionForegroundNotice(Instant.parse("2026-12-04T19:30:00Z"), zone, 15, OrionAmbientCommitment.Kind.MEETING)

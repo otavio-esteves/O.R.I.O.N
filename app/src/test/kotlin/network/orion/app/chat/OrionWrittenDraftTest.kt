@@ -14,6 +14,16 @@ import org.junit.Test
 class OrionWrittenDraftTest {
     private val captured = Instant.parse("2026-11-28T16:47:42Z")
     private val saoPaulo = ZoneId.of("America/Sao_Paulo")
+
+    @Test fun onlyTheOpeningOfFreeTextRequestsIsConversational() {
+        fun draft(text: String) = parseWrittenDraft(text, captured, saoPaulo)
+        val content = "o cara disse porra, não hoje"
+        assertEquals(content, (draft("Ah, Orion, guarde que $content") as OrionWrittenDraft.Memory).content)
+        assertEquals(content, (draft("Pô, tarefa para $content") as OrionWrittenDraft.Task).title)
+        assertEquals(content, (draft("Oi, timer de 3 minutos para $content") as OrionWrittenDraft.Timer).title)
+        assertNull(draft("Ah, não guarde que $content"))
+        assertNull(draft("Ela pediu, porra, guarde que $content"))
+    }
     private fun parse(text: String) = parseWrittenDraft(text, captured, saoPaulo)
 
     @Test fun colloquialMeetingSchedulesInChatAndAsksForThePeriodOnlyWhenTheDateAllowsBoth() {

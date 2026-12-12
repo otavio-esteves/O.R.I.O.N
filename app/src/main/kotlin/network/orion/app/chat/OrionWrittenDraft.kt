@@ -13,6 +13,7 @@ import network.orion.core.commands.timers.OrionCreateTimerPreparer
 import network.orion.core.orchestrator.chat.OrionChatInputPolicy
 import network.orion.core.orchestrator.routing.OrionIntentRouter
 import network.orion.core.orchestrator.routing.explicitRequestBody
+import network.orion.core.orchestrator.routing.withoutConversationalOpening
 
 /** Presentation-only input for an editable form. Contains no command, authority or idempotency key. */
 internal sealed class OrionWrittenDraft {
@@ -55,15 +56,15 @@ internal fun parseWrittenDraft(
         is network.orion.app.voice.OrionReminderDeclined, null -> Unit
     }
     if (OrionChatInputPolicy.validate(text) != null) return null
-    val phrase = text.trim()
+    val phrase = withoutConversationalOpening(text)
     val taskTitle = OrionIntentRouter.requestedTaskTitle(text)
-        ?: if ('?' in text) null else taskShorthand.matchEntire(text.trimStart())?.groupValues?.get(1)
+        ?: if ('?' in text) null else taskShorthand.matchEntire(phrase)?.groupValues?.get(1)
     if (taskTitle != null) {
         return validatedDraftField(taskTitle, OrionCreateTaskPreparer.MAX_TITLE_UTF8_BYTES)?.let(OrionWrittenDraft::Task)
     }
     parseMemoryDraft(text)?.let { return it }
     if ('?' in text) return null
-    timerRequest.matchEntire(phrase)?.let {
+    timerRequest.matchEntire(phrase.trimEnd())?.let {
         val (value, unit, label) = it.destructured
         val factor = when (unit.first().lowercaseChar()) { 'h' -> 3600L; 'm' -> 60L; else -> 1L }
         val seconds = value.toLong() * factor

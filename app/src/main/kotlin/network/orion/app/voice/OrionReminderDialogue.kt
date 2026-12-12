@@ -7,6 +7,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import network.orion.core.orchestrator.chat.OrionChatInputPolicy
+import network.orion.core.orchestrator.routing.withoutConversationalOpening
 import network.orion.core.orchestrator.routing.withoutOrionAddress
 
 internal sealed interface OrionReminderTurn
@@ -38,7 +39,8 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
         val previous = pending?.takeIf { it.askedAt.elapsedNow() < 5.minutes }
         pending = null
         if (OrionChatInputPolicy.validate(text) != null) return null
-        val phrase = withoutOrionAddress(text).trimEnd()
+        val literalReply = withoutOrionAddress(text).trimEnd()
+        val phrase = withoutConversationalOpening(text).trimEnd()
         if (spoken) verifyUncertainRequest(phrase, now, zone)?.let { return it }
         if (spoken && phrase.trimEnd('.', '!', '?', ',', '…').equals("lembrete", ignoreCase = true)) {
             return keepDetails(OrionReminderDetails(), now, zone, time.markNow())
@@ -56,15 +58,15 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
         }
         when (previous) {
             is Pending.Word -> if (spoken && zone == previous.zone && now >= previous.heardAt) {
-                if (no.matches(phrase)) return ReminderWordDeclined
-                if (yesWord.matches(phrase)) {
+                if (no.matches(literalReply)) return ReminderWordDeclined
+                if (yesWord.matches(literalReply)) {
                     val due = (previous.candidate as? OrionSpokenReminder)?.civilTime?.toInstant()
                     if (due != null && due <= now) return null
                     return keepDetails(previous.candidate, now, zone, previous.askedAt)
                 }
             }
             is Pending.Details -> if (zone == previous.zone && now >= previous.heardAt) {
-                val result = OrionSpokenReminder.answer(previous.prompt, phrase, now, zone)
+                val result = OrionSpokenReminder.answer(previous.prompt, literalReply, now, zone)
                 if (result != null) return keepDetails(result, now, zone, previous.askedAt)
             }
             is Pending.Time -> if (zone == previous.question.zone && (!previous.offerAfterAnswer || spoken)) {
@@ -177,7 +179,7 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
 
     private companion object {
         val CIVIL_TIME = DateTimeFormatter.ofPattern("dd/MM 'às' HH:mm")
-        val impersonalMeeting = Regex("""^(?:(?:cara|putz|nossa|caramba)[,.!]? +)?tem +(?=(?:uma +)?reuni[ãa]o\b)""", RegexOption.IGNORE_CASE)
+        val impersonalMeeting = Regex("""^tem +(?=(?:uma +)?reuni[ãa]o\b)""", RegexOption.IGNORE_CASE)
         val uncertainNoon = Regex("""\bmeio[- ]dia de meia\b""", RegexOption.IGNORE_CASE)
         val arielAddress = Regex("""^ariel[,.!]? +(?=(?:(?:eu +)?tenho|minha)\b)""", RegexOption.IGNORE_CASE)
         val uncertainReminderWord = Regex("""(?:e[mn]bridge|tem bridge)[.!,?…]*""", RegexOption.IGNORE_CASE)

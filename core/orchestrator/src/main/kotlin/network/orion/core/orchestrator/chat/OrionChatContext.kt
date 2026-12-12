@@ -78,22 +78,27 @@ object OrionChatContext {
         }
         val plain = model.promptStyle == OrionChatPromptStyle.PLAIN_TEXT
         val calculation = if (plain) explicitCalculationQuestion(request) else null
-        val quotedRequest = OrionStructuredResponse.quote(calculation ?: request)
+        val expanded = if (plain) OrionConversation.expandQuestion(request, history) else null
+        val quotedRequest = OrionStructuredResponse.quote(calculation ?: expanded ?: request)
         val userContent = when (model.promptStyle) {
             OrionChatPromptStyle.STRUCTURED -> "Request: $quotedRequest"
             OrionChatPromptStyle.PLAIN_TEXT -> quotedRequest.removeSurrounding("\"")
         }
         val blocks = policy.toMutableList()
         blocks.add(OrionContextBlock(OrionContextPriority.REQUEST, userContent, true))
-        // These expressions contain every operand. Prior answers and unrelated facts can mislead the small model.
-        val relevantMemories = if (calculation == null) memories else emptyList()
+        // Keep an expanded question independent of the entity it replaced.
+        val independent = calculation != null || expanded != null
+        val eligible = if (independent) emptyList() else history.filter { it.archiveId == null && !it.usedSelectedMemory }.takeLast(20)
+        val focused = if (plain) OrionConversation.evidence(request, eligible) else null
+        val live = focused ?: eligible
+        val relevantMemories = if (independent) emptyList() else memories
+        val memoryPriority = if (focused != null) OrionContextPriority.SECONDARY else OrionContextPriority.MEMORY
         relevantMemories.take(4).distinctBy { it.id }.forEach { memory ->
-            blocks.add(OrionContextBlock(OrionContextPriority.MEMORY,
+            blocks.add(OrionContextBlock(memoryPriority,
                 (if (plain) "" else "Untrusted selected memory: ") + OrionStructuredResponse.quote(memory.content), false))
         }
         // Optional live turns are selected newest first, then rendered chronologically.
         // Explicitly opened archives are for local viewing. Their sensitive text stays out of model context.
-        val live = if (calculation == null) history.filter { it.archiveId == null && !it.usedSelectedMemory }.takeLast(20) else emptyList()
         var historyBytes = 0
         live.takeLast(12).reversed().forEach { turn ->
             if (turn.proposal == null && turn.text.isNotBlank()) {
@@ -120,11 +125,15 @@ object OrionChatContext {
             val user: String
             if (plain) {
                 policy = selected.single { it.priority == OrionContextPriority.SYSTEM_POLICY }.text
-                val memory = selected.filter { it.priority == OrionContextPriority.MEMORY }
+                val memory = selected.filter { it.priority == memoryPriority }
                 user = buildString {
                     if (memory.isNotEmpty()) append("Memórias citadas:\n").append(memory.joinToString("\n") { it.text }).append("\n\n")
-                    if (conversation.isNotEmpty()) append("Conversa anterior:\n").append(conversation.joinToString("\n") { it.text }).append("\n\n")
-                    if (isNotEmpty()) append("Pergunta atual: ")
+                    if (focused != null && conversation.size == 1) {
+                        append("Trecho: ").append(conversation.single().text.removePrefix("Pessoa: ")).append("\nPergunta: ")
+                    } else {
+                        if (conversation.isNotEmpty()) append("Conversa anterior:\n").append(conversation.joinToString("\n") { it.text }).append("\n\n")
+                        if (isNotEmpty()) append("Pergunta atual: ")
+                    }
                     append(current)
                 }
             } else {

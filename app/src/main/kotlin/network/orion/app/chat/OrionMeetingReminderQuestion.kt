@@ -7,9 +7,9 @@ import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import network.orion.app.reminderdelivery.OrionForegroundNotice
 import network.orion.app.voice.OrionAmbientCommitment
+import network.orion.app.voice.OrionCommitmentGrammar
 import network.orion.app.voice.OrionCommitmentInterpretation
 import network.orion.core.orchestrator.chat.OrionChatInputPolicy
-import network.orion.core.orchestrator.routing.withoutOrionAddress
 import network.orion.core.queries.reminders.ReminderAlertState
 import network.orion.core.queries.reminders.ReminderContentState
 import network.orion.core.queries.reminders.ReminderState
@@ -49,10 +49,10 @@ internal class OrionMeetingReminderQuestion private constructor(private val noti
 
         fun parse(text: String, now: Instant, zone: ZoneId): OrionMeetingReminderQuestion? {
             if (OrionChatInputPolicy.validate(text) != null) return null
-            val phrase = withoutOrionAddress(text).trimEnd()
-            if (!phrase.endsWith('?') || !personalMeeting.containsMatchIn(phrase)) return null
-            val stated = phrase.dropLast(1).trimEnd()
-            if ('?' in stated) return null
+            val phrase = text.trimEnd()
+            if (!phrase.endsWith('?')) return null
+            val stated = OrionCommitmentGrammar.interactivePhrase(phrase.dropLast(1)) ?: return null
+            if ('?' in stated || !personalMeeting.containsMatchIn(stated)) return null
             return when (val result = OrionAmbientCommitment.interpretForReview(stated, now, zone)) {
                 is OrionCommitmentInterpretation.Ready -> {
                     val meeting = result.commitment
