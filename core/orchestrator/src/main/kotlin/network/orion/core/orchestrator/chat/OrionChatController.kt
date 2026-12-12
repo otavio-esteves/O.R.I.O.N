@@ -205,8 +205,11 @@ class OrionChatController(private val scope: CoroutineScope, private val tasks: 
                 submit(CreateTask(t.taskId, t.title, t.idempotencyKey, t.correlationId)); reload()
             }
             is OrionIntentRoute.CognitiveCandidate -> {
-                val statusReply = OrionActionStatusQuestion.reply(input.text)
-                if (statusReply == null) infer(input) else append(false, statusReply)
+                val answer = OrionConversation.localAnswer(input.text, state.value.turns.dropLast(1))
+                if (answer == null) infer(input) else {
+                    status(cortex = "Sob demanda")
+                    append(false, answer)
+                }
             }
             else -> status(notice = "Não foi possível interpretar a mensagem.")
         }
@@ -232,7 +235,16 @@ class OrionChatController(private val scope: CoroutineScope, private val tasks: 
         val memories = try { memory.relevant(input.text) }
         catch (cancelled: CancellationException) { throw cancelled }
         catch (_: Exception) { emptyList() }
-        val context = OrionChatContext.build(input.text, state.value.turns.dropLast(1), model, memories) ?: run {
+        val history = state.value.turns.dropLast(1)
+        if (model.promptStyle == OrionChatPromptStyle.PLAIN_TEXT && memories.isEmpty()) {
+            OrionConversation.missingReference(input.text, history)?.let {
+                retryInput = null
+                status(cortex = "Sob demanda")
+                append(false, it)
+                return
+            }
+        }
+        val context = OrionChatContext.build(input.text, history, model, memories) ?: run {
             status(cortex = "Contexto excedido", notice = "Pedido não cabe no orçamento seguro de contexto.", retry = true); return
         }
         status(cortex = "Gerando")

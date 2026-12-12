@@ -88,6 +88,22 @@ class OrionVoiceIngressTest {
             assertEquals(0, db.ingress().count())
             preview.stop(session)
 
+            var history = emptyList<network.orion.core.orchestrator.chat.OrionChatTurn>()
+            for ((spoken, expected) in listOf("Pô, quanto é quinze vezes três." to "45", "E mais dois." to "47")) {
+                val turn = UUID.randomUUID()
+                preview.watch(turn, MutableStateFlow(null), MutableStateFlow(null), conversation = history)
+                val call = VoiceUtteranceRequest(IpcSchemaVersion(1), UUID.randomUUID(), turn, spoken, true,
+                    "pt-BR", at, OrionVoiceSource.PUSH_TO_TALK, 0, trace)
+                assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(call))
+                ingress.drain()
+                assertEquals(expected, ingress.responses(call.requestId).first().textDelta)
+                history = preview.conversationAfter(turn)
+                assertEquals(network.orion.core.model.OrionMemoryOrigin.SYSTEM_DERIVED, history.last().origin)
+                preview.stop(turn)
+            }
+            assertFalse(started.isCompleted)
+            assertEquals(0, db.ingress().count())
+
             val request = VoiceUtteranceRequest(IpcSchemaVersion(1), id, UUID.randomUUID(), "Tudo bem?", true,
                 "pt-BR", at, OrionVoiceSource.PUSH_TO_TALK, 0, trace)
             assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(request))

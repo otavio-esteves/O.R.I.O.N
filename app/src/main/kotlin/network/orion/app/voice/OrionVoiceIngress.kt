@@ -20,7 +20,7 @@ import network.orion.core.ingress.*
 import network.orion.core.ipc.*
 import network.orion.core.model.Sensitivity
 import network.orion.core.model.OrionMemoryOrigin
-import network.orion.core.orchestrator.chat.OrionActionStatusQuestion
+import network.orion.core.orchestrator.chat.OrionConversation
 import network.orion.core.orchestrator.routing.*
 import network.orion.core.security.OrionFieldEncryption
 import network.orion.core.skills.metadata.tasks.OrionCreateTaskDescriptor
@@ -147,9 +147,10 @@ internal class OrionVoiceIngress(
                     }
                     val history = transcriptPreview?.conversationBefore(work.request.sessionId).orEmpty()
                     val memoryReply = if (work.watched) transcriptPreview?.offerMemory(work.request.sessionId, work.request.text) else null
-                    val statusReply = OrionActionStatusQuestion.reply(work.request.text)
-                    (memoryReply ?: statusReply ?: interactiveVoiceAddressReply(work.request.text, history))?.let { reply ->
-                        if (statusReply != null || reply.endsWith('?')) transcriptPreview?.stageExchange(work.request.sessionId,
+                    val localReply = if (memoryReply == null) OrionConversation.localAnswer(work.request.text, history)
+                        ?: OrionConversation.missingReference(work.request.text, history) else null
+                    (memoryReply ?: localReply ?: interactiveVoiceAddressReply(work.request.text, history))?.let { reply ->
+                        if (localReply != null || reply.endsWith('?')) transcriptPreview?.stageExchange(work.request.sessionId,
                             work.request.text, reply, OrionMemoryOrigin.SYSTEM_DERIVED)
                         turn.reply = success(id, reply, false)
                         turn.work = null
