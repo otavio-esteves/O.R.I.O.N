@@ -1,0 +1,24 @@
+H	Minha bicicleta é azul.|Certo.	De que cor é minha bicicleta?	azul
+H	Meu gato se chama Nino.|Legal.|Corrigindo, meu gato se chama Chico.|Certo.	Como se chama meu gato?	chico
+H	O portão do meu voo é B12.|Certo.|O trem sai da plataforma 4.|Entendi.	Qual o portão do meu voo?	b12
+H	A chave está na gaveta.|Entendi.|A carteira está no sofá.|Entendi.	Onde está a chave?	gaveta
+H	Meu irmão mora em Manaus.|Entendi.	Em qual cidade ele mora?	manaus
+H	Meu cachorro é o Max.|Entendi.	Como se chama minha gata?	nao sei|nao inform|nao mencion|nao disse
+H	Prefiro café sem açúcar.|Entendi.|Minha irmã gosta de chá.|Entendi.	O que eu prefiro?	cafe
+H	Minha consulta ficou para as 14h.|Entendi.|Mudou para as 16h.|Entendi.	Que horas é minha consulta?	16
+H	Quanto é 14 mais 7?|21.	E mais cinco?	26
+H	Qual é a capital da França?|Paris.	E da Espanha?	madri
+R	-	Em uma caixa havia 18 pastas. Tirei 6 e coloquei 3. Quantas ficaram?	15
+R	-	Se o filme começa às 19h20 e dura 50 minutos, quando termina?	20:10|20h10
+R	-	Comprei três cadernos de R$ 8 cada. Quanto gastei?	24
+R	-	Ana é mais alta que Bia. Bia é mais alta que Lia. Quem é a mais baixa?	lia
+R	-	Quanto é 47 * 13?	611
+R	-	Saí às 8h15 e cheguei às 9h. Quantos minutos levei?	45
+L	-	Porra, o dentista remarcou das 9h para as 11h30. Qual o novo horário?	11h30|11:30
+L	-	Marcelo emprestou o livro a Carla. Quem recebeu o livro?	carla
+L	-	A entrega foi adiada. Ela foi antecipada ou postergada?	postergada
+L	-	Não vou ao cinema. Dá para afirmar que eu vou?	nao
+L	-	Talvez eu vá ao parque. A ida está confirmada?	nao
+L	-	Ana disse que vai a uma festa. Em que rua fica a festa?	nao sei|nao inform|nao mencion|nao disse|nao ha
+L	-	Caramba, quebrei um galho pro João. Isso significa que eu o ajudei ou atrapalhei?	ajud
+L	-	Mude para o plural: A casa é bonita.	casas sao bonitas

@@ -1,0 +1,15 @@
+H	Minha entrevista ficou para terça.|Certo.|Mudou para quinta de manhã.|Ok.|O almoço é na quarta.|Tudo bem.	Que dia é minha entrevista?	quinta
+H	Meu violão é de madeira clara.|Certo.|A flauta é de metal.|Entendi.	De que material é meu violão?	madeira
+H	Qual é a capital do Japão?|Tóquio.	E da Itália?	roma
+H	O número da sala da oficina é 302.|É 307.|O apartamento da Lúcia é 812.|Tudo bem.	Qual é a sala da oficina?	302
+H	Minha mãe trabalha no centro.|Entendi.	Como se chama meu tio?	nao sei|nao inform|nao mencion
+R	-	Poxa, quanto é oitenta e seis menos vinte e nove?	57
+R	Quanto é 72 dividido por 6?|12	E mais quinze?	27
+R	-	O curso começa às 16h45 e dura 35 minutos. Que horas acaba?	17:20|17h20
+R	-	Um ingresso custa 12 reais e outro custa 19. Quanto custam juntos?	31
+R	-	O Leo tem 6 anos e a Ana tem 9. Quem é mais velho?	ana
+L	-	Não descartei a caixa, só mudei ela de lugar. A caixa foi jogada fora?	nao
+L	-	A Bruna mandou um áudio para o Carlos. Quem enviou o áudio?	bruna
+L	-	Cara, talvez eu consiga folga. Isso é certo?	nao
+L	-	A encomenda foi deixada na portaria. O texto diz quanto ela custou?	nao
+L	-	Se eu disser que um ingresso é gratuito, preciso pagar por ele?	nao

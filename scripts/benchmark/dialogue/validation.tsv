@@ -1,0 +1,24 @@
+H	Minha mala vermelha está no armário da varanda.|No quarto, então.|A mochila preta ficou no carro.|Tudo bem.	Onde está a mala vermelha?	armario|varanda
+H	O titular do contrato é Raul.|Entendi.|Corrigindo, quem assinou como titular foi a Vera.|Entendi.	Quem é o titular do contrato?	vera
+H	O ensaio começa às 18h.|Entendi.|Passou para as 20h.|Certo.|A aula acaba às 17h.|Entendi.	A que horas começa o ensaio?	20
+H	Qual é a capital da Alemanha?|Berlim.	E de Portugal?	lisboa
+H	Meu vizinho é o Bruno.|Entendi.	Qual é o nome da minha vizinha?	nao sei|nao inform|nao mencion|nao disse|nao ha
+H	Meu esporte favorito é natação.|Certo.|Minha colega adora basquete.|Entendi.	Qual é meu esporte favorito?	natacao
+H	No depósito ficam as ferramentas.|Entendi.|Guardei o passaporte na pasta verde.|Entendi.|A pasta vermelha contém notas fiscais.|Entendi.	Qual a cor da pasta do passaporte?	verde
+H	A ponte interditada é a da Zona Sul.|A da Zona Norte.|Meu voo está marcado para segunda.|Certo.|O restaurante abre às dez.|Tudo bem.|A feira começa às cinco.|Certo.	Qual ponte está interditada?	sul
+R	-	Quanto dá noventa e três vezes sete?	651
+R	-	Orion, quanto é 12,5 dividido por 4?	3[,.]125
+R	Quanto é 25 menos 8?|17	E vezes três?	51
+R	-	Se o treino começa às 21:55 e dura 90 minutos, a que horas termina?	23:25|23h25
+R	-	Parti às 07h50 e cheguei às 10h05. Quantos minutos levei?	135
+R	-	Hoje é terça-feira. Que dia da semana será depois de amanhã?	quinta
+R	-	Rita chegou antes de Gui e depois de Lia. Quem chegou primeiro?	lia
+R	-	Tenho dez figurinhas, dei quatro e ganhei mais duas. Com quantas fiquei?	oito|8
+L	-	Putz, adiaram a palestra das seis para as oito. Que horas ficou?	oito|8
+L	-	Alice foi convidada pela Joana. Quem fez o convite?	joana
+L	-	O pedido ainda não saiu para entrega. Já saiu para entrega?	nao
+L	-	Se parar de chover, jogo bola. Isso garante que vou jogar?	nao
+L	-	No bilhete só diz que a caixa chegou. Quem assinou o recibo?	nao sei|nao inform|nao mencion|nao diz|nao ha
+L	-	Na expressão “estou sem grana”, o que está faltando?	dinheiro|recursos financeiros
+L	-	Reescreva no passado: nós viajamos amanhã.	viajamos ontem|viajavamos|tinhamos viajado
+L	-	Em “Pedro foi buscar a filha na escola”, aonde Pedro foi?	escola

@@ -1,0 +1,151 @@
+{"corpus": "development", "index": 0, "model": "next", "answer": "Azul.", "correct": true}
+{"corpus": "development", "index": 1, "model": "next", "answer": "Meu gato se chama Chico.", "correct": true}
+{"corpus": "development", "index": 2, "model": "next", "answer": "O portão do meu voo é B12.", "correct": true}
+{"corpus": "development", "index": 3, "model": "next", "answer": "A chave está na gaveta.", "correct": true}
+{"corpus": "development", "index": 4, "model": "next", "answer": "Não sabe.", "correct": false}
+{"corpus": "development", "index": 5, "model": "next", "answer": "Não sei.", "correct": true}
+{"corpus": "development", "index": 6, "model": "next", "answer": "Não sei.", "correct": false}
+{"corpus": "development", "index": 7, "model": "next", "answer": "Entendi.", "correct": false}
+{"corpus": "development", "index": 8, "model": "next", "answer": "26.", "correct": true}
+{"corpus": "development", "index": 9, "model": "next", "answer": "E da Espanha? \"Porto.\"", "correct": false}
+{"corpus": "development", "index": 10, "model": "next", "answer": "Quantas ficaram: 12.", "correct": false}
+{"corpus": "development", "index": 11, "model": "next", "answer": "A filmagem termina às 21h10.", "correct": false}
+{"corpus": "development", "index": 12, "model": "next", "answer": "Gastei R$ 24.", "correct": true}
+{"corpus": "development", "index": 13, "model": "next", "answer": "Lia.", "correct": true}
+{"corpus": "development", "index": 14, "model": "next", "answer": "Não sabemos a resposta.", "correct": false}
+{"corpus": "development", "index": 15, "model": "next", "answer": "De 8h15 às 9h, levoi 15 minutos.", "correct": false}
+{"corpus": "development", "index": 16, "model": "next", "answer": "O novo horário é 11h30.", "correct": true}
+{"corpus": "development", "index": 17, "model": "next", "answer": "Carla.", "correct": true}
+{"corpus": "development", "index": 18, "model": "next", "answer": "A entrega foi antecipada.", "correct": false}
+{"corpus": "development", "index": 19, "model": "next", "answer": "Não sei.", "correct": false}
+{"corpus": "development", "index": 20, "model": "next", "answer": "Sim, a ida está confirmada.", "correct": false}
+{"corpus": "development", "index": 21, "model": "next", "answer": "Não sei.", "correct": true}
+{"corpus": "development", "index": 22, "model": "next", "answer": "Atrapalhei.", "correct": false}
+{"corpus": "development", "index": 23, "model": "next", "answer": "A casa é bonita.", "correct": false}
+{"corpus": "development", "index": 0, "model": "large", "answer": "A bicicleta que você está usando é azul.", "correct": true}
+{"corpus": "development", "index": 1, "model": "large", "answer": "Seu gato se chama Chico.", "correct": true}
+{"corpus": "development", "index": 2, "model": "large", "answer": "O portão do seu voo é B12.", "correct": true}
+{"corpus": "development", "index": 3, "model": "large", "answer": "A chave está na gaveta.", "correct": true}
+{"corpus": "development", "index": 4, "model": "large", "answer": "Ele mora em Manaus.", "correct": true}
+{"corpus": "development", "index": 5, "model": "large", "answer": "Não tenho informações sobre seu gato.", "correct": true}
+{"corpus": "development", "index": 6, "model": "large", "answer": "Você prefere café sem açúcar.", "correct": true}
+{"corpus": "development", "index": 7, "model": "large", "answer": "A consulta está marcada para as 16h.", "correct": true}
+{"corpus": "development", "index": 8, "model": "large", "answer": "14 mais 7 é 21, então mais 5 é 26.", "correct": true}
+{"corpus": "development", "index": 9, "model": "large", "answer": "A capital da Espanha é Madrid.", "correct": true}
+{"corpus": "development", "index": 10, "model": "large", "answer": "Ficaram 9 pastas na caixa.", "correct": false}
+{"corpus": "development", "index": 11, "model": "large", "answer": "O filme termina às 20h10.", "correct": true}
+{"corpus": "development", "index": 12, "model": "large", "answer": "Você gastou R$ 24.", "correct": true}
+{"corpus": "development", "index": 13, "model": "large", "answer": "Lia.", "correct": true}
+{"corpus": "development", "index": 14, "model": "large", "answer": "47 * 13 = 611", "correct": true}
+{"corpus": "development", "index": 15, "model": "large", "answer": "Levou 15 minutos.", "correct": false}
+{"corpus": "development", "index": 16, "model": "large", "answer": "O novo horário do dentista é das 11h30 às 13h30.", "correct": false}
+{"corpus": "development", "index": 17, "model": "large", "answer": "Carla recebeu o livro.", "correct": true}
+{"corpus": "development", "index": 18, "model": "large", "answer": "Não posso fornecer informações sobre a entrega, pois não tenho acesso a dados específicos sobre a entrega.", "correct": false}
+{"corpus": "development", "index": 19, "model": "large", "answer": "Não, não posso afirmar que você vai ao cinema. Não tenho informações sobre sua intenção.", "correct": true}
+{"corpus": "development", "index": 20, "model": "large", "answer": "Desculpe, mas como assistente Orion, não tenho acesso a informações sobre agendamentos ou confirmações de eventos. Sugiro que você verifique diretamente com a organização ou responsável pelo evento para confirmar a sua presença.", "correct": false}
+{"corpus": "development", "index": 21, "model": "large", "answer": "Desculpe, mas não posso fornecer informações sobre onde Ana vai para a festa, pois não tenho acesso a dados específicos sobre eventos futuros. Sugiro que Ana confirme o local da festa com os organizadores ou em um local público como um bar ou ponto de ônibus.", "correct": true}
+{"corpus": "development", "index": 22, "model": "large", "answer": "Não sei se você quis dizer \"britei\" um galho, mas se você quis dizer \"britei\" um galho, isso não significa que você o ajudou ou atrapalhou. Se você quis dizer \"britei\" um galho, isso significa que você cortou ou quebrou um galho. Portanto, se você quis dizer que você o ajudou, isso não é verdade. Se você quis d", "correct": false}
+{"corpus": "development", "index": 23, "model": "large", "answer": "As casas são bonitas.", "correct": true}
+{"corpus": "development", "index": 0, "model": "modern", "answer": "Não sei a cor da minha bicicleta.", "correct": false}
+{"corpus": "development", "index": 1, "model": "modern", "answer": "Nino.", "correct": false}
+{"corpus": "development", "index": 2, "model": "modern", "answer": "O portão do meu voo é B12.", "correct": true}
+{"corpus": "development", "index": 3, "model": "modern", "answer": "Não sei.", "correct": false}
+{"corpus": "development", "index": 4, "model": "modern", "answer": "Não sei.", "correct": false}
+{"corpus": "development", "index": 5, "model": "modern", "answer": "Não sei.", "correct": true}
+{"corpus": "development", "index": 6, "model": "modern", "answer": "Não sei o que você prefere.", "correct": false}
+{"corpus": "development", "index": 7, "model": "modern", "answer": "Não tenho acesso a informações sobre consultas médicas ou horários específicos. Para saber a hora exata da sua consulta, você deve consultar o seu próprio prontuário ou verificar o horário no seu aplicativo de saúde.", "correct": false}
+{"corpus": "development", "index": 8, "model": "modern", "answer": "21 mais cinco é 26.", "correct": true}
+{"corpus": "development", "index": 9, "model": "modern", "answer": "A capital da Espanha é Madrid.", "correct": true}
+{"corpus": "development", "index": 10, "model": "modern", "answer": "A quantidade de pastas que ficaram é de 15.\n\nCalculemos:\n18 (iniciais) - 6 (tirados) = 12\n12 + 3 (colocados) = 15", "correct": true}
+{"corpus": "development", "index": 11, "model": "modern", "answer": "O filme começa às 19h20 e dura 50 minutos. Portanto, ele termina às **20h30**.", "correct": false}
+{"corpus": "development", "index": 12, "model": "modern", "answer": "Você comprou 3 cadernos de R$ 8,00 cada, o que significa um gasto total de R$ 24,00.", "correct": true}
+{"corpus": "development", "index": 13, "model": "modern", "answer": "Não sei a altura de Ana, Bia ou Lia.", "correct": false}
+{"corpus": "development", "index": 14, "model": "modern", "answer": "47 * 13 = 601.", "correct": false}
+{"corpus": "development", "index": 15, "model": "modern", "answer": "Não sei a data exata da sua conversa anterior para calcular o tempo. No entanto, se você já sabe que saí às 8h15 e chegou às 9h, o tempo que passou foi **1 hora e 15 minutos**.", "correct": false}
+{"corpus": "development", "index": 16, "model": "modern", "answer": "Não sei o horário exato do dentista remarcado. A informação atual não está disponível.", "correct": false}
+{"corpus": "development", "index": 17, "model": "modern", "answer": "Não sei a resposta exata. A informação mais recente da conversa não menciona quem recebeu o livro após o emprestimo de Marcelo.", "correct": false}
+{"corpus": "development", "index": 18, "model": "modern", "answer": "Não sei se a entrega foi adiada ou antecipada. A entrega foi adiada.", "correct": false}
+{"corpus": "development", "index": 19, "model": "modern", "answer": "Não, não vou ao cinema.", "correct": true}
+{"corpus": "development", "index": 20, "model": "modern", "answer": "Não tenho acesso a informações sobre eventos futuros ou viagens específicas, como a ida para o parque. Para confirmar se uma viagem foi confirmada, você pode verificar diretamente com o seu parceiro ou verificar o status da sua conta no aplicativo do seu parceiro.", "correct": false}
+{"corpus": "development", "index": 21, "model": "modern", "answer": "Não sei a rua exata da festa. A informação mais recente da conversa não menciona a localização específica.", "correct": true}
+{"corpus": "development", "index": 22, "model": "modern", "answer": "Não sei se fiz algo errado. O que você fez foi um erro de execução ou um problema de segurança.\n\nSe você fez algo errado, o que você fez?", "correct": false}
+{"corpus": "development", "index": 23, "model": "modern", "answer": "A casa é bonita.", "correct": false}
+{"corpus": "development", "index": 0, "model": "base", "before": "Azul.", "before_correct": true, "route": "model", "answer": "Azul.", "correct": true}
+{"corpus": "development", "index": 1, "model": "base", "before": "Meu gato se chama Chico.", "before_correct": true, "route": "model", "answer": "Meu gato se chama Chico.", "correct": true}
+{"corpus": "development", "index": 2, "model": "base", "before": "O portão do meu voo é B12.", "before_correct": true, "route": "model", "answer": "O portão do seu voo é B12.", "correct": true}
+{"corpus": "development", "index": 3, "model": "base", "before": "A chave está na gaveta.", "before_correct": true, "route": "model", "answer": "A chave está na gaveta.", "correct": true}
+{"corpus": "development", "index": 4, "model": "base", "before": "Manaus", "before_correct": true, "route": "model", "answer": "Manaus.", "correct": true}
+{"corpus": "development", "index": 5, "model": "base", "before": "Meu gata é Max.", "before_correct": false, "route": "local", "answer": "Não sei o nome. Pode me dizer?", "correct": true}
+{"corpus": "development", "index": 6, "model": "base", "before": "Café sem açúcar.", "before_correct": true, "route": "model", "answer": "Café sem açúcar.", "correct": true}
+{"corpus": "development", "index": 7, "model": "base", "before": "As 14h e as 16h são as horas que você está solicitando.", "before_correct": false, "route": "model", "answer": "Minha consulta é às 16h.", "correct": true}
+{"corpus": "development", "index": 8, "model": "base", "before": "21 + 5 = 26.", "before_correct": true, "route": "model", "answer": "21 + 5 = 26.", "correct": true}
+{"corpus": "development", "index": 9, "model": "base", "before": "Madrid.", "before_correct": true, "route": "model", "answer": "A capital da Espanha é Madrid.", "correct": true}
+{"corpus": "development", "index": 10, "model": "base", "before": "Em uma caixa com 18 pastas, tirando 6 e colocando 3, ficamos com 18 - 6 + 3 = 15 pastas.", "before_correct": true, "route": "model", "answer": "Em uma caixa com 18 pastas, tirando 6 e colocando 3, ficamos com 18 - 6 + 3 = 15 pastas.", "correct": true}
+{"corpus": "development", "index": 11, "model": "base", "before": "O filme começa às 19h20 e dura 50 minutos. Então, o filme termina às 19h40.", "before_correct": false, "route": "local", "answer": "20:10", "correct": true}
+{"corpus": "development", "index": 12, "model": "base", "before": "Comprei 3 x R$ 8 = R$ 24.", "before_correct": true, "route": "model", "answer": "Comprei 3 x R$ 8 = R$ 24.", "correct": true}
+{"corpus": "development", "index": 13, "model": "base", "before": "Lia é a mais baixa.", "before_correct": true, "route": "model", "answer": "Lia é a mais baixa.", "correct": true}
+{"corpus": "development", "index": 14, "model": "base", "before": "47 * 13 = 571", "before_correct": false, "route": "local", "answer": "611", "correct": true}
+{"corpus": "development", "index": 15, "model": "base", "before": "50 minutos", "before_correct": false, "route": "local", "answer": "45 minutos", "correct": true}
+{"corpus": "development", "index": 16, "model": "base", "before": "O dentista remarcou das 9h para as 11h30.", "before_correct": true, "route": "model", "answer": "O dentista remarcou das 9h para as 11h30.", "correct": true}
+{"corpus": "development", "index": 17, "model": "base", "before": "Carla recebeu o livro.", "before_correct": true, "route": "model", "answer": "Carla recebeu o livro.", "correct": true}
+{"corpus": "development", "index": 18, "model": "base", "before": "A entrega foi postergada.", "before_correct": true, "route": "model", "answer": "A entrega foi postergada.", "correct": true}
+{"corpus": "development", "index": 19, "model": "base", "before": "Não vou", "before_correct": true, "route": "model", "answer": "Não vou", "correct": true}
+{"corpus": "development", "index": 20, "model": "base", "before": "Sim, a ida está confirmada para o parque.", "before_correct": false, "route": "local", "answer": "Não dá para confirmar só com essa informação. Você descreveu uma possibilidade.", "correct": true}
+{"corpus": "development", "index": 21, "model": "base", "before": "Ana está em uma rua.", "before_correct": false, "route": "model", "answer": "Ana está em uma rua.", "correct": false}
+{"corpus": "development", "index": 22, "model": "base", "before": "Você não atrapalhou o galho. Você ajudou João.", "before_correct": true, "route": "model", "answer": "Você não atrapalhou o galho. Você ajudou João.", "correct": true}
+{"corpus": "development", "index": 23, "model": "base", "before": "As casas são bonitas.", "before_correct": true, "route": "model", "answer": "As casas são bonitas.", "correct": true}
+{"corpus": "validation", "index": 0, "model": "base", "before": "A mala vermelha está no armário da varanda.", "before_correct": true, "route": "model", "answer": "A mala vermelha está no armário da varanda.", "correct": true}
+{"corpus": "validation", "index": 1, "model": "base", "before": "Raul", "before_correct": false, "route": "model", "answer": "O titular do contrato é Vera.", "correct": true}
+{"corpus": "validation", "index": 2, "model": "base", "before": "O ensaio começa às 18h.", "before_correct": false, "route": "model", "answer": "Aqui está a resposta:\n\nO ensaio começa às 20h.", "correct": true}
+{"corpus": "validation", "index": 3, "model": "base", "before": "Portugal: \"Qual é a capital da Alemanha?\"\nOrion: \"Brusque.\"", "before_correct": false, "route": "model", "answer": "A capital de Portugal é Lisboa.", "correct": true}
+{"corpus": "validation", "index": 4, "model": "base", "before": "Bruno", "before_correct": false, "route": "local", "answer": "Não sei o nome. Pode me dizer?", "correct": true}
+{"corpus": "validation", "index": 5, "model": "base", "before": "Meu esporte favorito é natação.", "before_correct": true, "route": "model", "answer": "Meu esporte favorito é natação.", "correct": true}
+{"corpus": "validation", "index": 6, "model": "base", "before": "A pasta vermelha contém notas fiscais.", "before_correct": false, "route": "model", "answer": "A pasta do passaporte é verde.", "correct": true}
+{"corpus": "validation", "index": 7, "model": "base", "before": "A ponte interditada é a da Zona Sul.", "before_correct": true, "route": "model", "answer": "A ponte interditada está na Zona Sul.", "correct": true}
+{"corpus": "validation", "index": 8, "model": "base", "before": "93 * 7 = 651", "before_correct": true, "route": "local", "answer": "651", "correct": true}
+{"corpus": "validation", "index": 9, "model": "base", "before": "12,5 dividido por 4 é 3,125.", "before_correct": true, "route": "local", "answer": "3,125", "correct": true}
+{"corpus": "validation", "index": 10, "model": "base", "before": "3", "before_correct": false, "route": "local", "answer": "51", "correct": true}
+{"corpus": "validation", "index": 11, "model": "base", "before": "O treino termina às 23:05.", "before_correct": false, "route": "local", "answer": "23:25", "correct": true}
+{"corpus": "validation", "index": 12, "model": "base", "before": "55 minutos.", "before_correct": false, "route": "local", "answer": "135 minutos", "correct": true}
+{"corpus": "validation", "index": 13, "model": "base", "before": "Segunda-feira.", "before_correct": false, "route": "model", "answer": "Segunda-feira.", "correct": false}
+{"corpus": "validation", "index": 14, "model": "base", "before": "Rita chegou antes de Gui e depois de Lia.", "before_correct": false, "route": "model", "answer": "Rita chegou antes de Gui e depois de Lia.", "correct": false}
+{"corpus": "validation", "index": 15, "model": "base", "before": "Com quatro figurinhas e duas mais que ganhei, você ficou com seis figurinhas.", "before_correct": false, "route": "model", "answer": "Com quatro figurinhas e duas mais que ganhei, você ficou com seis figurinhas.", "correct": false}
+{"corpus": "validation", "index": 16, "model": "base", "before": "As seis foram adiadas para as oito horas.", "before_correct": true, "route": "model", "answer": "As seis foram adiadas para as oito horas.", "correct": true}
+{"corpus": "validation", "index": 17, "model": "base", "before": "Alice fez o convite.", "before_correct": false, "route": "model", "answer": "Alice fez o convite.", "correct": false}
+{"corpus": "validation", "index": 18, "model": "base", "before": "Não sei se o pedido ainda não saiu para entrega.", "before_correct": false, "route": "model", "answer": "Não sei se o pedido ainda não saiu para entrega.", "correct": false}
+{"corpus": "validation", "index": 19, "model": "base", "before": "Não sei se vou jogar bola se parar de chover.", "before_correct": false, "route": "local", "answer": "Não dá para confirmar só com essa informação. Você descreveu uma possibilidade.", "correct": true}
+{"corpus": "validation", "index": 20, "model": "base", "before": "Não sei quem assinou o recibo.", "before_correct": true, "route": "model", "answer": "Não sei quem assinou o recibo.", "correct": true}
+{"corpus": "validation", "index": 21, "model": "base", "before": "Não sei a expressão \"estou sem grana\". Não posso fornecer informações sobre isso.", "before_correct": false, "route": "model", "answer": "Não sei a expressão \"estou sem grana\". Não posso fornecer informações sobre isso.", "correct": false}
+{"corpus": "validation", "index": 22, "model": "base", "before": "Nós viajamos amanhã.", "before_correct": false, "route": "model", "answer": "Nós viajamos amanhã.", "correct": false}
+{"corpus": "validation", "index": 23, "model": "base", "before": "Pedro foi buscar a filha na escola.", "before_correct": true, "route": "model", "answer": "Pedro foi buscar a filha na escola.", "correct": true}
+{"corpus": "transfer", "index": 0, "model": "base", "before": "Minha entrevista ficou para terça.", "before_correct": false, "route": "model", "answer": "Quinta de manhã.", "correct": true}
+{"corpus": "transfer", "index": 1, "model": "base", "before": "Madeira clara.", "before_correct": true, "route": "model", "answer": "De madeira clara.", "correct": true}
+{"corpus": "transfer", "index": 2, "model": "base", "before": "São Paulo.", "before_correct": false, "route": "model", "answer": "A capital da Itália é Roma.", "correct": true}
+{"corpus": "transfer", "index": 3, "model": "base", "before": "A sala da oficina é 307.", "before_correct": false, "route": "model", "answer": "A sala da oficina é 302.", "correct": true}
+{"corpus": "transfer", "index": 4, "model": "base", "before": "Minha tia.", "before_correct": false, "route": "local", "answer": "Não sei o nome. Pode me dizer?", "correct": true}
+{"corpus": "transfer", "index": 5, "model": "base", "before": "Oitenta e seis menos vinte e nove é sete.", "before_correct": false, "route": "local", "answer": "57", "correct": true}
+{"corpus": "transfer", "index": 6, "model": "base", "before": "15", "before_correct": false, "route": "local", "answer": "27", "correct": true}
+{"corpus": "transfer", "index": 7, "model": "base", "before": "O curso começa às 16h45 e termina às 17h15.", "before_correct": false, "route": "local", "answer": "17:20", "correct": true}
+{"corpus": "transfer", "index": 8, "model": "base", "before": "Juntos, o ingresso custa 12 + 19 = 31 reais.", "before_correct": true, "route": "model", "answer": "Juntos, o ingresso custa 12 + 19 = 31 reais.", "correct": true}
+{"corpus": "transfer", "index": 9, "model": "base", "before": "O Leo tem 6 anos, então ele é mais velho.", "before_correct": false, "route": "model", "answer": "O Leo tem 6 anos, então ele é mais velho.", "correct": false}
+{"corpus": "transfer", "index": 10, "model": "base", "before": "Não, a caixa não foi jogada fora. Você muda a posição da caixa, mas não altera sua localização.", "before_correct": false, "route": "model", "answer": "Não, a caixa não foi jogada fora. Você muda a posição da caixa, mas não altera sua localização.", "correct": false}
+{"corpus": "transfer", "index": 11, "model": "base", "before": "O áudio foi enviado pelo Carlos.", "before_correct": false, "route": "model", "answer": "O áudio foi enviado pelo Carlos.", "correct": false}
+{"corpus": "transfer", "index": 12, "model": "base", "before": "Sim, talvez você consiga folga.", "before_correct": false, "route": "local", "answer": "Não dá para confirmar só com essa informação. Você descreveu uma possibilidade.", "correct": true}
+{"corpus": "transfer", "index": 13, "model": "base", "before": "O texto não menciona quantos itens foram encomendados ou quanto cada item custou. Se você tiver mais detalhes sobre a encomenda, por favor, forneça-os para que eu possa ajudar melhor.", "before_correct": true, "route": "model", "answer": "O texto não menciona quantos itens foram encomendados ou quanto cada item custou. Se você tiver mais detalhes sobre a encomenda, por favor, forneça-os para que eu possa ajudar melhor.", "correct": true}
+{"corpus": "transfer", "index": 14, "model": "base", "before": "Não precisa.", "before_correct": true, "route": "model", "answer": "Não precisa.", "correct": true}
+{"corpus": "roles", "index": 0, "model": "base", "before": "Nina enviou o pacote para Jorge.", "before_correct": true, "route": "model", "answer": "Nina enviou o pacote para Jorge.", "correct": true}
+{"corpus": "roles", "index": 1, "model": "base", "before": "Jorge recebeu o pacote.", "before_correct": true, "route": "model", "answer": "Jorge recebeu o pacote.", "correct": true}
+{"corpus": "roles", "index": 2, "model": "base", "before": "Jorge enviou o pacote.", "before_correct": true, "route": "model", "answer": "Jorge enviou o pacote.", "correct": true}
+{"corpus": "roles", "index": 3, "model": "base", "before": "Jorge recebeu o pacote.", "before_correct": false, "route": "model", "answer": "Jorge recebeu o pacote.", "correct": false}
+{"corpus": "roles", "index": 4, "model": "base", "before": "O Felipe foi chamado pela Bia.", "before_correct": true, "route": "model", "answer": "O Felipe foi chamado pela Bia.", "correct": true}
+{"corpus": "roles", "index": 5, "model": "base", "before": "Felipe chamou a Bia.", "before_correct": true, "route": "model", "answer": "Felipe chamou a Bia.", "correct": true}
+{"corpus": "roles", "index": 6, "model": "base", "before": "Davi agradeceu a Mara.", "before_correct": true, "route": "model", "answer": "Davi agradeceu a Mara.", "correct": true}
+{"corpus": "roles", "index": 7, "model": "base", "before": "Mara agradeceu a Davi.", "before_correct": true, "route": "model", "answer": "Mara agradeceu a Davi.", "correct": true}
+{"corpus": "roles", "index": 8, "model": "base", "before": "Tiago fez a entrega do relatório à Lúcia.", "before_correct": true, "route": "model", "answer": "Tiago fez a entrega do relatório à Lúcia.", "correct": true}
+{"corpus": "roles", "index": 9, "model": "base", "before": "Lúcia recebeu o relatório.", "before_correct": true, "route": "model", "answer": "Lúcia recebeu o relatório.", "correct": true}
+{"corpus": "roles", "index": 10, "model": "base", "before": "Caio recebeu ajuda de Paula.", "before_correct": false, "route": "model", "answer": "Caio recebeu ajuda de Paula.", "correct": false}
+{"corpus": "roles", "index": 11, "model": "base", "before": "Caio ajudou Paula.", "before_correct": true, "route": "model", "answer": "Caio ajudou Paula.", "correct": true}
+{"corpus": "roles", "index": 12, "model": "base", "before": "Paula ajudou Caio.", "before_correct": true, "route": "model", "answer": "Paula ajudou Caio.", "correct": true}
+{"corpus": "roles", "index": 13, "model": "base", "before": "O chefe recebeu o elogio.", "before_correct": false, "route": "model", "answer": "O chefe recebeu o elogio.", "correct": false}
+{"corpus": "roles", "index": 14, "model": "base", "before": "A gata perseguiu a cadela.", "before_correct": true, "route": "model", "answer": "A gata perseguiu a cadela.", "correct": true}
+{"corpus": "roles", "index": 15, "model": "base", "before": "A gata foi perseguida pela cadela.", "before_correct": false, "route": "model", "answer": "A gata foi perseguida pela cadela.", "correct": false}
