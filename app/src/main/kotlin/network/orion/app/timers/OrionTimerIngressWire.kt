@@ -36,11 +36,12 @@ internal class OrionTimerIngressWire(
         const val SCOPE = "orion_ui_timer_v1"
         const val SOURCE = "MAIN_UI_TIMER"
         const val TYPE = "TimerRequest"
+        const val DIALOGUE_CREATE = "DIALOGUE_CREATE"
         fun decode(bytes: ByteArray): OrionTimerIngressWire {
             require(bytes.size in 1..8192)
             return DataInputStream(ByteArrayInputStream(bytes)).use { input ->
                 require(input.readInt() == 1)
-                val op = input.readUTF(); require(op in setOf("CREATE", "CANCEL", "DISMISS"))
+                val op = input.readUTF(); require(op in setOf("CREATE", DIALOGUE_CREATE, "CANCEL", "DISMISS"))
                 val id = UUID.fromString(input.readUTF()); val key = UUID.fromString(input.readUTF()); val trace = UUID(0, 0)
                 val title = input.readUTF(); val duration = input.readLong(); val version = input.readLong()
                 val action = input.readUTF().takeIf { it.isNotEmpty() }?.let(UUID::fromString); val av = input.readLong()
@@ -51,14 +52,15 @@ internal class OrionTimerIngressWire(
                 require(input.available() == 0 && version >= 0 && av >= 0)
                 OrionTimerIngressWire(op, id, key, trace, title, version, action, av, fingerprint, policy, receipt, duration).also {
                     require(it.encode().contentEquals(bytes))
-                    if (op == "CREATE") {
+                    if (op == DIALOGUE_CREATE) require(action == null && version == 0L)
+                    if (op == "CREATE" || op == DIALOGUE_CREATE) {
                         if (action == null) {
                             val ready = OrionCreateTimerPreparer.prepare(it.create()) as? CreateTimerPreparation.Ready
                             require(ready?.timer?.title == title)
                         } else require(title.isEmpty() && duration == 0L)
                     } else if (op != "DISMISS") require(OrionTimerStatusPreparer.prepare(it.change()) is TimerStatusPreparation.Ready)
                     require(receipt == null || action != null && receipt.actionId == action)
-                    if (op != "CREATE") require(title.isEmpty() && duration == 0L)
+                    if (op != "CREATE" && op != DIALOGUE_CREATE) require(title.isEmpty() && duration == 0L)
                     if (op == "DISMISS") require(action != null && receipt == null)
                     else if (action != null) require(receipt != null)
                     else require(receipt == null && av == 0L && fingerprint.isEmpty() && policy.isEmpty())
@@ -82,6 +84,9 @@ internal class OrionVerifiedTimerIngress private constructor(val wire: OrionTime
             val bytes = checkNotNull(payload.copyContent())
             return try {
                 val decoded = OrionTimerIngressWire.decode(bytes)
+                if (decoded.operation == OrionTimerIngressWire.DIALOGUE_CREATE) {
+                    require(decoded.key == payload.idempotencyKey && decoded.key == payload.ingressId)
+                }
                 // Trace metadata is deliberately outside the canonical idempotency material.
                 val wire = OrionTimerIngressWire(decoded.operation, decoded.timerId, decoded.key, UUID.fromString(row.correlationId),
                     decoded.title, decoded.expectedVersion, decoded.actionId, decoded.actionVersion, decoded.fingerprint,

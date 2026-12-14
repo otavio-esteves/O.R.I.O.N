@@ -49,16 +49,22 @@ internal class OrionCreateTaskRunner(
             block = { executeInTransaction(admission, displayed) })
 
     private fun executeInTransaction(admission: OrionCreateTaskAdmission, displayed: OrionTaskActionPreview): OrionTaskExecutionResult {
-        fun freshPolicy() = admission.evaluate() is CreateTaskPolicyDecision.NeedsConfirmation
-        if (!freshPolicy()) abort(OrionTaskExecutionFailure.POLICY_DENIED)
+        fun policyVersion() = when (val decision = admission.evaluate()) {
+            is CreateTaskPolicyDecision.NeedsConfirmation -> decision.policyVersion
+            CreateTaskPolicyDecision.DialogueAuthorized -> OrionCreateTaskDescriptor.DIALOGUE_POLICY_VERSION
+            else -> null
+        }
+        val version = policyVersion() ?: abort(OrionTaskExecutionFailure.POLICY_DENIED)
+        fun freshPolicy() = policyVersion() == version
         val task = admission.task
         val stored = when (val read = actions.read(displayed.actionId)) {
             is ActionReadResult.Ready -> read.action
             is ActionReadResult.Blocked -> abort(OrionTaskExecutionFailure.UNREADABLE)
         }
-        val expected = OrionCreateTaskActionStore.normalized(displayed.actionId, task, OrionCreateTaskPolicy.POLICY_VERSION)
+        val expected = OrionCreateTaskActionStore.normalized(displayed.actionId, task, version)
         val row = database.actions().find(displayed.actionId.toString()) ?: abort(OrionTaskExecutionFailure.UNREADABLE)
-        if (stored.request != expected || !stored.requiresConfirmation ||
+        val requiresConfirmation = version != OrionCreateTaskDescriptor.DIALOGUE_POLICY_VERSION
+        if (stored.request != expected || stored.requiresConfirmation != requiresConfirmation ||
             row.idempotencyScope != "task.create" || row.idempotencyKey != task.idempotencyKey.toString() ||
             displayed.task.canonicalNormalizedArguments != task.canonicalNormalizedArguments ||
             displayed.task.idempotencyKey != task.idempotencyKey || displayed.policyVersion != expected.policyVersion ||
@@ -73,7 +79,7 @@ internal class OrionCreateTaskRunner(
         val authority = object : ActionExecutionAuthority {
             override fun startupBarrierOpen() = barrier.isOpen()
             override fun descriptorFor(skill: String) = OrionCreateTaskDescriptor.value.takeIf { it.name == skill }
-            override fun currentPolicyVersion() = OrionCreateTaskPolicy.POLICY_VERSION
+            override fun currentPolicyVersion() = version
             override fun policyAllows(request: NormalizedActionRequest) = request == expected && freshPolicy()
             override fun capabilityAvailable(capability: Capability) = capability == OrionCreateTaskDescriptor.WRITE_CAPABILITY && freshPolicy()
             override fun permissionGranted(permission: String) = false

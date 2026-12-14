@@ -26,6 +26,7 @@ enum class CreateTaskPolicyUnavailable {
 sealed interface CreateTaskPolicyDecision {
     data class Denied(val reason: CreateTaskPolicyDenial) : CreateTaskPolicyDecision
     data class Unavailable(val reason: CreateTaskPolicyUnavailable) : CreateTaskPolicyDecision
+    data object DialogueAuthorized : CreateTaskPolicyDecision
     class NeedsConfirmation internal constructor(val policyVersion: String) : CreateTaskPolicyDecision {
         override fun toString(): String = "CreateTaskPolicyDecision.NeedsConfirmation(<redacted>)"
     }
@@ -38,8 +39,8 @@ sealed interface CreateTaskPolicyDecision {
  * rejected; two reads are not atomic and cannot detect ABA if the source reuses
  * its generation. Execution must still revalidate inside writer admission.
  *
- * v1 always requires a later confirmation bound to an actual ActionRequest,
- * including its actionId, normalized payload and policy version. This method does
+ * Ordinary requests use later confirmation. The trusted foreground dialogue may authorize creation directly,
+ * with the same exact ActionRequest binding at execution. This method does
  * not construct that request/receipt, grant permissions, activate capabilities,
  * open the barrier, persist, dispatch or execute. No confirmation preference is
  * implemented. Any relevant future rule/config change must use a new rules version.
@@ -62,7 +63,7 @@ class OrionCreateTaskPolicy(
             return denied(CreateTaskPolicyDenial.UNSUPPORTED_DESCRIPTOR)
 
         when (context.origin) {
-            CreateTaskAdmissionOrigin.EXPLICIT_USER_REQUEST -> Unit
+            CreateTaskAdmissionOrigin.EXPLICIT_USER_REQUEST, CreateTaskAdmissionOrigin.FOREGROUND_DIALOGUE -> Unit
             CreateTaskAdmissionOrigin.UNKNOWN -> return unavailable(CreateTaskPolicyUnavailable.ORIGIN_UNAVAILABLE)
             else -> return denied(CreateTaskPolicyDenial.ORIGIN_NOT_USER_REQUEST)
         }
@@ -85,7 +86,8 @@ class OrionCreateTaskPolicy(
         if (latest is Observation.Failed) return unavailable(latest.reason)
         if (!context.sameSnapshot((latest as Observation.Ready).context))
             return unavailable(CreateTaskPolicyUnavailable.CONTEXT_CHANGED)
-        return CreateTaskPolicyDecision.NeedsConfirmation(POLICY_VERSION)
+        return if (context.origin == CreateTaskAdmissionOrigin.FOREGROUND_DIALOGUE) CreateTaskPolicyDecision.DialogueAuthorized
+        else CreateTaskPolicyDecision.NeedsConfirmation(POLICY_VERSION)
     }
 
     private fun requirement(evidence: OrionPolicyEvidence, denial: CreateTaskPolicyDenial,

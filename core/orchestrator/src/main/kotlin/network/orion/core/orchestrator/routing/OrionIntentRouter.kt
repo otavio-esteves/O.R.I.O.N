@@ -175,7 +175,7 @@ class OrionIntentRouter {
     companion object {
         const val MAX_INPUT_UTF8_BYTES = OrionChatInputPolicy.MAX_UTF8_BYTES
         private val createTask = Regex(
-            """(?:cri[ea]|criar|adicion[ae]|adicionar|incluir|inclu[ai]|registr[ae]|registrar) (?:uma |a )?(?:nova )?tarefa (?:para |de )?(.+)""",
+            """(?:cri[ea]|criar|adicion[ae]|adicionar|incluir|inclu[ai]|registr[ae]|registrar) (?:uma |a )?(?:nova )?tarefa(?: *: *| +(?:para |de )?)(.+)""",
             RegexOption.IGNORE_CASE,
         )
         private val addToTaskList = Regex(

@@ -26,6 +26,32 @@ class OrionWrittenDraftTest {
     }
     private fun parse(text: String) = parseWrittenDraft(text, captured, saoPaulo)
 
+    @Test fun capturesPersonalObligationsAndSpokenTimerDurations() {
+        assertEquals("comprar filtro de café", (parse("Orion, preciso comprar filtro de café.") as OrionWrittenDraft.Task).title)
+        assertEquals("revisar o contrato", (parse("Tenho que revisar o contrato") as OrionWrittenDraft.Task).title)
+        assertEquals("buscar a Ana", (parse("Criar tarefa: buscar a Ana") as OrionWrittenDraft.Task).title)
+        val timer = parse("Coloque um timer de cinco minutos para o café.") as OrionWrittenDraft.Timer
+        assertEquals(300L, timer.seconds)
+        assertEquals("o café", timer.title)
+        assertEquals(1800L, (parse("Inicie um timer de meia hora") as OrionWrittenDraft.Timer).seconds)
+        assertEquals(1500L, (parse("Faça um timer de vinte e cinco minutos") as OrionWrittenDraft.Timer).seconds)
+        for (text in listOf("Será que preciso comprar café?", "Se chover, preciso comprar um guarda-chuva.",
+            "Ela precisa comprar café.", "Preciso comprar café se acabar.", "Preciso comprar o que ela disse: café.",
+            "Não inicie um timer de cinco minutos.", "Timer de cinco ou dez minutos", "Timer de meia hora?")) {
+            assertNull(text, parse(text))
+        }
+    }
+
+    @Test fun aPersonalConsultationCanCollectItsMissingTimeBeforeScheduling() {
+        val dialogue = OrionReminderDialogue()
+        fun turn(text: String) = parseWrittenDraft(text, captured, saoPaulo, dialogue)
+        assertTrue(turn("Tenho uma consulta amanhã.") is OrionWrittenDraft.AskTime)
+        val notice = turn("Às dez da manhã.") as OrionWrittenDraft.Reminder
+        assertEquals(Instant.parse("2026-11-29T12:00:00Z"), notice.requested?.civilTime?.toInstant())
+        assertNull((turn("Tem uma consulta amanhã às dez.") as? OrionWrittenDraft.Reminder)?.requested)
+        assertNull((turn("Minha consulta com a Ana amanhã às dez.") as? OrionWrittenDraft.Reminder)?.requested)
+    }
+
     @Test fun colloquialMeetingSchedulesInChatAndAsksForThePeriodOnlyWhenTheDateAllowsBoth() {
         val direct = parse("Tenho uma reunião duas e meia") as OrionWrittenDraft.Reminder
         assertEquals(Instant.parse("2026-11-28T17:30:00Z"), direct.automaticReminder?.startsAt)

@@ -261,7 +261,15 @@ class MainActivity : ComponentActivity() {
                             open("Chat")
                             return true
                         }
-                        is network.orion.app.chat.OrionWrittenDraft.Timer -> "Timers"
+                        is network.orion.app.chat.OrionWrittenDraft.Creation -> {
+                            val turnId = UUID.randomUUID()
+                            if (!chatController.submitLocal(text) {
+                                withContext(Dispatchers.IO) { runtime.createFromDialogue(draft, turnId) }
+                            }) return false
+                            chatDraft = ""
+                            open("Chat")
+                            return true
+                        }
                         is network.orion.app.chat.OrionWrittenDraft.Reminder -> {
                             val requested = draft.requested?.requestedCommand(UUID.randomUUID(), now, zone)
                             if (draft.automaticReminder != null || requested != null) {
@@ -279,7 +287,6 @@ class MainActivity : ComponentActivity() {
                             "Lembretes"
                         }
                         is network.orion.app.chat.OrionWrittenDraft.Memory -> "Memórias"
-                        is network.orion.app.chat.OrionWrittenDraft.Task -> "Tarefas"
                     }
                     writtenDraft = draft
                     sourcePhrase = text

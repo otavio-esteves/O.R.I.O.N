@@ -35,6 +35,42 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class OrionVoiceIngressTest {
+    @Test fun activeFalarRoutesLocalCreationsWithoutAskingCortexOrRepeatingTheTurn() {
+        val app = ApplicationProvider.getApplicationContext<Context>()
+        val at = Instant.parse("2026-11-21T12:00:00Z")
+        val barrier = StartupBarrier()
+        val ready = CoreReadiness.DEGRADED_SAFE
+        check(barrier.releaseAfterRecovery(barrier.beginRecovery(), ready))
+        val key = FieldKeyResult.Available(1, SecretKeySpec(ByteArray(32), "AES"))
+        val crypto = OrionFieldEncryption(object : FieldKeyProvider {
+            override fun currentKey() = key
+            override fun keyForVersion(version: Int) = key
+        })
+        val session = UUID.randomUUID()
+        val preview = OrionVoiceTranscriptPreview().apply { watch(session, MutableStateFlow(null), MutableStateFlow(null)) }
+        val db = Room.inMemoryDatabaseBuilder(app, OrionDatabase::class.java).build()
+        try {
+            val created = mutableListOf<OrionWrittenDraft.Creation>()
+            val ingress = OrionVoiceIngress(db, crypto, WallClock { at }, barrier, { ready }, { true }, { 50 }, { 0 },
+                { error("Falar has an active dialogue") }, transcriptPreview = preview,
+                createDialogue = { draft, _ -> created.add(draft); "Registrado." })
+            for (text in listOf("Preciso comprar café.", "Coloque um timer de cinco minutos.", "Criar tarefa: buscar pão")) {
+                val request = VoiceUtteranceRequest(IpcSchemaVersion(1), UUID.randomUUID(), session,
+                    text, true, "pt-BR", at, OrionVoiceSource.PUSH_TO_TALK, 0, UUID.randomUUID())
+                assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(request))
+                ingress.drain()
+                assertEquals("Registrado.", ingress.responses(request.requestId).first().textDelta)
+                assertEquals(OrionVoiceAdmission.DUPLICATE_REQUEST, ingress.submit(request))
+            }
+            assertEquals(3, created.size)
+            assertEquals("comprar café", (created[0] as OrionWrittenDraft.Task).title)
+            assertEquals(300L, (created[1] as OrionWrittenDraft.Timer).seconds)
+            assertEquals("buscar pão", (created[2] as OrionWrittenDraft.Task).title)
+        } finally {
+            db.close()
+        }
+    }
+
     @Test fun liveCognitiveRequestStaysInMemoryAndCancellationPreventsAReply() = runBlocking {
         val app = ApplicationProvider.getApplicationContext<Context>()
         val at = Instant.parse("2026-11-21T12:00:00Z")

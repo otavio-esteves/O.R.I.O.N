@@ -66,6 +66,26 @@ class OrionTaskKernelTest {
     }
     private fun count(table: String) = db.openHelper.readableDatabase.query("SELECT count(*) FROM $table").use { it.moveToFirst(); it.getInt(0) }
 
+    @Test fun dialogueCreatesOnceWithBoundPolicyAndSurvivesReopen() {
+        channel.onWindowFocus(false)
+        assertEquals(TaskOperationOutcome.UNAVAILABLE, kernel.submitFromDialogue(command))
+        assertEquals(0, count("orion_action_requests"))
+        channel.onWindowFocus(true)
+        assertEquals(TaskOperationOutcome.APPLIED, kernel.submitFromDialogue(command))
+        val row = checkNotNull(db.actions().findByKey("task.create", command.idempotencyKey.toString()))
+        assertEquals(ActionStatus.SUCCEEDED, row.status)
+        assertFalse(row.requiresConfirmation)
+        assertTrue(kernel.pending().isEmpty())
+        db.close()
+        bind()
+        release()
+        assertEquals(TaskOperationOutcome.APPLIED, kernel.submitFromDialogue(command))
+        assertEquals(TaskOperationOutcome.REJECTED, kernel.submitFromDialogue(command.copy(title = "Outra tarefa")))
+        assertEquals(command.title, kernel.query.find(command.taskId)?.title)
+        assertEquals(1, count("orion_tasks"))
+        assertEquals(1, db.events().count())
+    }
+
     @Test fun ingressDiagnosticsDistinguishRetainedReceiptsFromQueuedWorkAtCapacity() {
         val capacity = OrionIngressDao.MAX_STORED_ROWS
         val now = wall.toEpochMilli()

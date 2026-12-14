@@ -23,7 +23,7 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
         class Word(val candidate: OrionReminderTurn, val heardAt: Instant, val zone: ZoneId, askedAt: TimeMark) : Pending(askedAt)
         class Details(val prompt: OrionReminderDetails, val heardAt: Instant, val zone: ZoneId, askedAt: TimeMark) : Pending(askedAt)
         class Time(val question: OrionCommitmentInterpretation.NeedsTime, askedAt: TimeMark,
-            val offerAfterAnswer: Boolean = false) : Pending(askedAt)
+            val offerAfterAnswer: Boolean = false, val personalAppointment: Boolean = false) : Pending(askedAt)
         class Verify(val candidate: OrionAmbientCommitment, val heardAt: Instant, askedAt: TimeMark,
             val decline: OrionReminderDeclined = OrionReminderTimeDeclined, val offeredNotice: Instant? = null) : Pending(askedAt)
     }
@@ -77,9 +77,9 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
             is Pending.Time -> if (zone == previous.question.zone && (!previous.offerAfterAnswer || spoken)) {
                 when (val reply = previous.question.interpretAnswer(text, now, spoken)) {
                     is OrionCommitmentInterpretation.Ready -> return if (previous.offerAfterAnswer) offerMeeting(reply.commitment, now)
-                        else OrionSpokenReminder.forCommitment(reply.commitment, now)
+                        else appointmentReminder(reply.commitment, now, previous.personalAppointment)
                     is OrionCommitmentInterpretation.NeedsTime -> {
-                        pending = Pending.Time(reply, previous.askedAt, previous.offerAfterAnswer)
+                        pending = Pending.Time(reply, previous.askedAt, previous.offerAfterAnswer, previous.personalAppointment)
                         return OrionReminderQuestion(reply.question)
                     }
                     OrionCommitmentInterpretation.Unrecognized -> Unit
@@ -104,14 +104,22 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
             requested?.let { return keepRequest(it, now, zone, time.markNow()) }
         }
         if (spoken) verifyUncertainMeeting(phrase, arielAddress.find(text.trim()), now, zone)?.let { return it }
+        val personal = personalAppointment.containsMatchIn(phrase)
         return when (val result = OrionAmbientCommitment.interpretForReview(phrase, now, zone, spoken = spoken)) {
-            is OrionCommitmentInterpretation.Ready -> OrionSpokenReminder.forCommitment(result.commitment, now)
+            is OrionCommitmentInterpretation.Ready -> appointmentReminder(result.commitment, now, personal)
             is OrionCommitmentInterpretation.NeedsTime -> {
-                pending = Pending.Time(result, time.markNow())
+                pending = Pending.Time(result, time.markNow(), personalAppointment = personal)
                 OrionReminderQuestion(result.question)
             }
             OrionCommitmentInterpretation.Unrecognized -> null
         }
+    }
+
+    private fun appointmentReminder(commitment: OrionAmbientCommitment, now: Instant, personal: Boolean): OrionSpokenReminder {
+        val reminder = OrionSpokenReminder.forCommitment(commitment, now)
+        return if (personal && commitment.title == commitment.kind.label &&
+            commitment.kind in setOf(OrionAmbientCommitment.Kind.CONSULTATION, OrionAmbientCommitment.Kind.APPOINTMENT))
+            reminder.asExplicitRequest() else reminder
     }
 
     private fun askMeetingTime(result: OrionCommitmentInterpretation.NeedsTime): OrionReminderQuestion {
@@ -191,6 +199,8 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
     private companion object {
         val CIVIL_TIME = DateTimeFormatter.ofPattern("dd/MM 'às' HH:mm")
         val impersonalMeeting = Regex("""^tem +(?=(?:uma +)?reuni[ãa]o\b)""", RegexOption.IGNORE_CASE)
+        val personalAppointment = Regex("""^(?:(?:eu +)?tenho +(?:um[a]? +)?|minha +|meu +)(?:consulta|compromisso)\b""",
+            RegexOption.IGNORE_CASE)
         val uncertainNoon = Regex("""\bmeio[- ]dia de meia\b""", RegexOption.IGNORE_CASE)
         val arielAddress = Regex("""^ariel[,.!]? +(?=(?:(?:eu +)?tenho|minha)\b)""", RegexOption.IGNORE_CASE)
         val uncertainReminderWord = Regex("""(?:e[mn]bridge|tem bridge|embrete)[.!,?…]*""", RegexOption.IGNORE_CASE)

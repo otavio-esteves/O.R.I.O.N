@@ -63,6 +63,24 @@ class OrionTimerKernelTest {
         return pending.wire(ActionConfirmationBinding(clock).recordConfirmation(stored.request, wall.plusSeconds(60)))
     }
     private fun count(table: String) = db.openHelper.readableDatabase.query("SELECT count(*) FROM $table").use { it.moveToFirst(); it.getInt(0) }
+
+    @Test fun dialogueTimerStartsOnlyWhileAdmittedAndDoesNotRestartOnReplay() {
+        barrier.beginRecovery()
+        assertEquals(TimerOperationOutcome.UNAVAILABLE, kernel.submitFromDialogue(command))
+        assertEquals(0, count("orion_timers"))
+        release()
+        assertEquals(TimerOperationOutcome.APPLIED, kernel.submitFromDialogue(command))
+        val row = checkNotNull(db.actions().findByKey("timer.create", command.idempotencyKey.toString()))
+        assertEquals(ActionStatus.SUCCEEDED, row.status)
+        assertFalse(row.requiresConfirmation)
+        assertTrue(kernel.pending().isEmpty())
+        elapsed += 30_000
+        assertEquals(TimerOperationOutcome.APPLIED, kernel.submitFromDialogue(command))
+        assertEquals(TimerOperationOutcome.REJECTED, kernel.submitFromDialogue(command.copy(durationMillis = 120_000)))
+        assertEquals(30_000L, kernel.query.find(command.timerId)?.remainingMillis)
+        assertEquals(1, count("orion_timers"))
+        assertEquals(1, db.events().count())
+    }
     @Test fun gatedQueuePersistsAndOnlyPreparesAfterRelease() {
         barrier.beginRecovery()
         assertEquals(TimerOperationOutcome.QUEUED, kernel.submit(wire(), command.idempotencyKey))

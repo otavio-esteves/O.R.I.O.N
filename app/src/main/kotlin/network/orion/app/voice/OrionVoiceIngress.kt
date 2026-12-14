@@ -1,6 +1,8 @@
 package network.orion.app.voice
 
 import java.io.*
+import network.orion.app.chat.OrionWrittenDraft
+import network.orion.app.chat.parseDialogueCreation
 import network.orion.app.tasks.OrionTaskTransactionBlocked
 import java.security.MessageDigest
 import java.time.Duration
@@ -48,6 +50,7 @@ internal class OrionVoiceIngress(
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val foregroundReminder: ((OrionAmbientCommitment) -> String)? = null,
     private val requestedReminder: ((CreateReminder) -> String)? = null,
+    private val createDialogue: ((OrionWrittenDraft.Creation, UUID) -> String)? = null,
 ) {
     private val router = OrionIntentRouter()
     private val results = LinkedHashMap<UUID, List<VoiceCoreResponse>>()
@@ -99,15 +102,16 @@ internal class OrionVoiceIngress(
             }
             val route = router.route(OrionRoutingInput(request.text, id, request.correlationId, OrionRoutingSource.VOICE_FINAL, true))
             // Previously persisted voice turns keep the original replay and conflict semantics after upgrade.
-            if (route is OrionIntentRoute.TaskCreation || db.ingress().findByKey(SCOPE, id.toString()) != null)
+            val watched = transcriptPreview?.watchesReminders(request.sessionId) == true
+            val requiresTaskReview = route is OrionIntentRoute.TaskCreation && (!watched || createDialogue == null)
+            if (requiresTaskReview || db.ingress().findByKey(SCOPE, id.toString()) != null)
                 return submitDurable(request, bytes)
             if (route is OrionIntentRoute.Rejected || route is OrionIntentRoute.AwaitingFinalInput)
                 return OrionVoiceAdmission.REJECTED_INVALID
             if (readTurns.size >= MAX_READ_TURNS) return OrionVoiceAdmission.CORE_UNAVAILABLE
 
             val ready = readyForReads()
-            val work = ReadWork(request, route, allowInference = ready,
-                watched = transcriptPreview?.watchesReminders(request.sessionId) == true)
+            val work = ReadWork(request, route, allowInference = ready, watched = watched)
             readTurns[id] = ReadTurn(fingerprint(bytes), timeSource.markNow(), work)
             if (ready) OrionVoiceAdmission.ACCEPTED else OrionVoiceAdmission.QUEUED_DURING_RECOVERY
         } finally { bytes.fill(0) }
@@ -138,6 +142,29 @@ internal class OrionVoiceIngress(
                     return@whileOpen null
                 }
                 val reminder = if (work.watched) spokenReminder(work.request.sessionId, work.request.text, work.request.capturedAt) else null
+                if (reminder == null && work.watched && createDialogue != null) {
+                    val creation = when (val route = work.route) {
+                        is OrionIntentRoute.TaskCreation -> OrionWrittenDraft.Task(route.intent.arguments.title)
+                        is OrionIntentRoute.CognitiveCandidate -> parseDialogueCreation(work.request.text)
+                        else -> null
+                    }
+                    if (creation != null) {
+                        val reply = try {
+                            val message = if (work.request.capturedAt < clock.wallNow().minusSeconds(30))
+                                "Esse pedido expirou. Repita o que você quer criar."
+                            else createDialogue.invoke(creation, id)
+                            transcriptPreview?.stageExchange(work.request.sessionId, work.request.text, message, OrionMemoryOrigin.SYSTEM_DERIVED)
+                            success(id, message, false)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: RuntimeException) {
+                            listOf(terminal(id, OrionVoiceTerminalState.FAILED, error = OrionVoiceErrorCode.EXECUTION_FAILED))
+                        }
+                        turn.reply = reply
+                        turn.work = null
+                        return@whileOpen null
+                    }
+                }
                 if (reminder == null && work.route is OrionIntentRoute.CognitiveCandidate) {
                     // The Android assistant window has no foreground reminder registration in MAIN.
                     // It can recognize a request for handoff, but cannot authorize or retain it.

@@ -446,6 +446,21 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
     internal fun scheduleRequestedReminder(command: network.orion.core.commands.reminders.CreateReminder): String =
         reminderDelivery?.automaticReminder?.submitRequested(command) ?: network.orion.app.reminderdelivery.OrionForegroundReminder.UNAVAILABLE
 
+    internal fun createFromDialogue(draft: network.orion.app.chat.OrionWrittenDraft.Creation, id: UUID): String = when (draft) {
+        is network.orion.app.chat.OrionWrittenDraft.Task -> when (taskKernel?.submitFromDialogue(
+            network.orion.core.commands.tasks.CreateTask(id, draft.title, id, id))) {
+            network.orion.core.orchestrator.tasks.TaskOperationOutcome.APPLIED -> "Tarefa “${draft.title}” criada."
+            network.orion.core.orchestrator.tasks.TaskOperationOutcome.QUEUED -> "Pedido recebido. A tarefa aguarda processamento."
+            else -> "Não consegui criar a tarefa."
+        }
+        is network.orion.app.chat.OrionWrittenDraft.Timer -> when (timerKernel?.submitFromDialogue(
+            network.orion.core.commands.timers.CreateTimer(id, draft.title, draft.seconds * 1000, id, id))) {
+            network.orion.core.orchestrator.timers.TimerOperationOutcome.APPLIED -> "Timer “${draft.title}” iniciado."
+            network.orion.core.orchestrator.timers.TimerOperationOutcome.QUEUED -> "Pedido recebido. O timer aguarda processamento."
+            else -> "Não consegui iniciar o timer."
+        }
+    }
+
     internal fun noteForegroundInteraction() {
         lastForegroundInteraction = clock.wallNow()
     }
@@ -611,7 +626,7 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
                     db.tasks()::openVoiceTaskCount, kernel::prepareVoiceTask,
                     conversationScope = scope.takeIf { OrionS21CortexPreview.enabled }, answerQuestion = ::answerVoiceQuestion,
                     transcriptPreview = voiceTranscriptPreview, foregroundReminder = ::scheduleForegroundReminder,
-                    requestedReminder = ::scheduleRequestedReminder)
+                    requestedReminder = ::scheduleRequestedReminder, createDialogue = ::createFromDialogue)
                 reminderKernel = OrionReminderKernel(db, OrionFieldEncryption(keys), clock, taskStartupBarrier,
                     reminderAdmissions, { health.value.core.readiness }, { taskStorageReady })
                 timerKernel = OrionTimerKernel(db, OrionFieldEncryption(keys), clock, taskStartupBarrier,

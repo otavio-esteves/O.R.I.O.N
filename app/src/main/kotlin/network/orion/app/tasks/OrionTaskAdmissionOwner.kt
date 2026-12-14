@@ -155,31 +155,32 @@ internal class OrionTaskAdmissionOwner(
     /** Recovery revokes every previously sampled UI admission, including lifecycle ABA. */
     @Synchronized fun invalidateAdmissions() { advanceUi() }
 
-    /** Called by MAIN only for a final, authenticated push-to-talk ingress. Preparation grants no confirmation. */
-    @Synchronized fun prepareVoiceTask(task: ValidatedCreateTask): OrionCreateTaskAdmission? {
+    @Synchronized fun prepareVoiceTask(task: ValidatedCreateTask): OrionCreateTaskAdmission? =
+        currentCreate(task, CreateTaskAdmissionOrigin.EXPLICIT_USER_REQUEST)
+
+    @Synchronized fun admitDialogue(task: ValidatedCreateTask): OrionCreateTaskAdmission? =
+        currentCreate(task, CreateTaskAdmissionOrigin.FOREGROUND_DIALOGUE)
+
+    @Synchronized fun replayCreate(origin: OrionVerifiedTaskIngress): OrionCreateTaskAdmission? {
+        val authority = when (origin.wire.operation) {
+            "CREATE" -> CreateTaskAdmissionOrigin.EXPLICIT_USER_REQUEST
+            OrionTaskIngressWire.DIALOGUE_CREATE -> CreateTaskAdmissionOrigin.FOREGROUND_DIALOGUE
+            else -> return null
+        }
+        val prepared = OrionCreateTaskPreparer.prepare(origin.wire.create()) as? CreateTaskPreparation.Ready ?: return null
+        return currentCreate(prepared.task, authority)
+    }
+
+    private fun currentCreate(task: ValidatedCreateTask, origin: CreateTaskAdmissionOrigin): OrionCreateTaskAdmission? {
         val channel = current ?: return null
         if (!channel.activeForReplay() || role != OrionProcessRole.MAIN) return null
-        val generation = uiGeneration
         val binding = CreateTaskPolicyInputBinding.from(task)
-        val admission = UUID.randomUUID()
+        val id = UUID.randomUUID()
+        val generation = uiGeneration
         return OrionCreateTaskAdmission(task, CreateTaskPolicyContextSource {
             synchronized(this@OrionTaskAdmissionOwner) {
                 if (current !== channel || !channel.activeForReplay() || generation != uiGeneration)
-                    CreateTaskPolicyContextRead.Unavailable else observe(admission, binding)
-            }
-        })
-    }
-
-    @Synchronized fun replayCreate(origin: OrionVerifiedTaskIngress): OrionCreateTaskAdmission? {
-        val channel = current ?: return null
-        if (!channel.activeForReplay() || origin.wire.operation != "CREATE") return null
-        val prepared = OrionCreateTaskPreparer.prepare(origin.wire.create()) as? CreateTaskPreparation.Ready ?: return null
-        val binding = CreateTaskPolicyInputBinding.from(prepared.task)
-        val id = UUID.randomUUID(); val generation = uiGeneration
-        return OrionCreateTaskAdmission(prepared.task, CreateTaskPolicyContextSource {
-            synchronized(this@OrionTaskAdmissionOwner) {
-                if (current !== channel || !channel.activeForReplay() || generation != uiGeneration)
-                    CreateTaskPolicyContextRead.Unavailable else observe(id, binding)
+                    CreateTaskPolicyContextRead.Unavailable else observe(id, binding, origin)
             }
         })
     }
@@ -198,11 +199,12 @@ internal class OrionTaskAdmissionOwner(
         })
     }
 
-    private fun observe(id: UUID, binding: CreateTaskPolicyInputBinding): CreateTaskPolicyContextRead {
+    private fun observe(id: UUID, binding: CreateTaskPolicyInputBinding,
+        origin: CreateTaskAdmissionOrigin = CreateTaskAdmissionOrigin.EXPLICIT_USER_REQUEST): CreateTaskPolicyContextRead {
         val evidence = Evidence(barrier.isOpen(), writeCapability(), devicePresence())
         if (lastEvidence != evidence) { advance(); lastEvidence = evidence }
         return CreateTaskPolicyContextRead.Available(CreateTaskPolicyContext(
-            id, binding, revision, role, CreateTaskAdmissionOrigin.EXPLICIT_USER_REQUEST,
+            id, binding, revision, role, origin,
             if (evidence.barrierOpen) OrionPolicyEvidence.SATISFIED else OrionPolicyEvidence.NOT_SATISFIED,
             evidence.presence, mapOf(OrionCreateTaskDescriptor.WRITE_CAPABILITY to evidence.capability),
         ))

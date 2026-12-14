@@ -61,7 +61,8 @@ class OrionOwnedTimerStore(private val database: OrionDatabase, encryption: Orio
         val expected = NormalizedActionRequest(owner.actionId, descriptor.name, timer.canonicalNormalizedArguments,
             timer.normalizedTarget, descriptor.authorizationLevel, descriptor.argumentSchemaVersion, descriptor.sideEffectClass,
             descriptor.recoveryStrategy, descriptor.idempotencyMode, stored.request.policyVersion)
-        if (stored.request != expected || !stored.requiresConfirmation || row.idempotencyScope != "timer.create" ||
+        val requiresConfirmation = stored.request.policyVersion != OrionCreateTimerDescriptor.DIALOGUE_POLICY_VERSION
+        if (stored.request != expected || stored.requiresConfirmation != requiresConfirmation || row.idempotencyScope != "timer.create" ||
             row.idempotencyKey != timer.idempotencyKey.toString()) return OwnedTimerWriteResult.PAYLOAD_MISMATCH
         val confirmation = stored.confirmation ?: return OwnedTimerWriteResult.NOT_OWNED
         if (ActionConfirmationBinding(clock).validate(stored.request, confirmation) != ConfirmationBindingResult.VALID_BINDING)
