@@ -155,9 +155,11 @@ class OrionCoreGatewayService : Service() {
         val now = AndroidOrionClock(contentResolver).wallNow()
         if (request.capturedAt < now.minusSeconds(45) || request.capturedAt > now.plusSeconds(5))
             return OrionVoiceAdmission.REJECTED_INVALID
-        val commitment = OrionAmbientCommitment.parseForReview(request.text, request.capturedAt, ZoneId.systemDefault())
-            ?: return OrionVoiceAdmission.REJECTED_INVALID
         val runtime = core ?: return OrionVoiceAdmission.CORE_UNAVAILABLE
+        val zone = ZoneId.systemDefault()
+        runtime.reminderDelivery?.submitAmbientObservation(request, zone)?.let { return it }
+        val commitment = OrionAmbientCommitment.parseForReview(request.text, request.capturedAt, zone)
+            ?: return OrionVoiceAdmission.REJECTED_INVALID
         val result = runtime.offerAmbientReminderReview(commitment, request)
         if (result == OrionVoiceAdmission.ACCEPTED) Log.i("orion_ambient_probe", "COMMITMENT_REVIEW_OFFERED")
         return result

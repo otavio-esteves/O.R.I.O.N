@@ -12,6 +12,7 @@ import network.orion.core.actions.*
 import network.orion.core.common.process.OrionProcessRole
 import network.orion.core.health.CoreReadiness
 import network.orion.core.ingress.*
+import network.orion.core.ipc.VoiceUtteranceRequest
 import network.orion.core.model.Sensitivity
 import network.orion.core.orchestrator.notifications.NotificationAvailability
 import network.orion.core.orchestrator.reminders.*
@@ -46,6 +47,10 @@ internal class OrionReminderDeliveryPipeline(
     private val owner = OrionReminderDeliveryAdmissions(role, barrier, presence) { available() && storageAvailable() }
     val automaticReminder = OrionForegroundReminder(db, encryption, clock, barrier, readiness, storageAvailable,
         owner::replayAllowed, ::available, handoffs)
+    private val ambientObservations = qualifiedAmbientGrant?.let {
+        OrionAmbientReminderIngress(db, encryption, clock, barrier, readiness, storageAvailable, it,
+            { clock.monotonicNow().bootSessionId != null && (speaker != null || available()) }, handoffs)
+    }
     private val series = OrionReminderSeriesPipeline(db, encryption, clock, barrier, owner, actions, readiness, storageAvailable, onAuthorized)
     val seriesIngress get() = series.ingress
     private val reminders = OrionReminderQuery(db, encryption, clock) { OrionForegroundNotice.legacyTitle(it, actions) }
@@ -98,12 +103,17 @@ internal class OrionReminderDeliveryPipeline(
         handoffs.flush()
         series.flushAuthorized()
     }
+
+    fun submitAmbientObservation(request: VoiceUtteranceRequest, zone: ZoneId) =
+        ambientObservations?.submit(request, zone)
+
     fun drainUi(limit: Int): Int {
         require(limit in 1..100)
         return try {
             val first = ingress.drain(limit)
             val second = if (first < limit) seriesIngress.drain(limit - first) else 0
-            first + second + if (first + second < limit) automaticReminder.ingress.drain(limit - first - second) else 0
+            val ordinary = first + second + if (first + second < limit) automaticReminder.ingress.drain(limit - first - second) else 0
+            ordinary + if (ordinary < limit) ambientObservations?.drain(limit - ordinary) ?: 0 else 0
         } finally {
             flushAuthorized()
         }

@@ -11,6 +11,7 @@ import network.orion.data.memory.OrionMemoryIndexProgress
 import network.orion.app.scheduling.*
 import network.orion.app.reminderdelivery.AndroidOrionReminderSpeaker
 import network.orion.app.reminderdelivery.OrionReminderDeliveryPipeline
+import network.orion.app.reminderdelivery.OrionQualifiedAmbientGrant
 import network.orion.scheduler.alarms.*
 import network.orion.scheduler.workers.OrionMaintenanceScheduler
 import android.os.PowerManager
@@ -80,8 +81,18 @@ import network.orion.voice.ipc.OrionVoiceAdmission
 import network.orion.voice.service.OrionAmbientListening
 
 /** MAIN-owned transactional Core and deterministic domains. UI receives selected Core ports only. */
-class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCoordinator {
+class OrionFoundationRuntime internal constructor(
+    context: Context,
+    qualifiedAmbientGrant: OrionQualifiedAmbientGrant? = null,
+) : RecoveryCoordinator {
     private val app = context.applicationContext
+    private val ambientGrant = qualifiedAmbientGrant?.let { qualified ->
+        object : OrionQualifiedAmbientGrant {
+            override fun currentRevision() = if (OrionAmbientListening.eligible(app)) qualified.currentRevision() else null
+            override fun attributedRevision(request: VoiceUtteranceRequest) =
+                if (OrionAmbientListening.eligible(app)) qualified.attributedRevision(request) else null
+        }
+    }
     private val clock = AndroidOrionClock(app.contentResolver)
     private val resourceObserver = OrionAndroidResourceProfileObserver(app)
     @Volatile internal var voiceIngress: network.orion.app.voice.OrionVoiceIngress? = null
@@ -645,6 +656,7 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
                     { health.value.core.readiness }, { taskStorageReady }, OrionProcessRole.MAIN,
                     { presenceEvidence() == OrionPolicyEvidence.SATISFIED }, reminderPoster,
                     speaker = AndroidOrionReminderSpeaker(app),
+                    qualifiedAmbientGrant = ambientGrant,
                     onAuthorized = { id -> launchCoreMaintenance { reconcileAuthorizedReminder(id) } })
                 reminderDelivery = delivery
                 val scheduler = OrionSchedulingCoordinator(db, OrionFieldEncryption(keys), clock, taskStartupBarrier,
