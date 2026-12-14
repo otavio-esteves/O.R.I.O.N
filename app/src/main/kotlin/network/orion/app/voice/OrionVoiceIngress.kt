@@ -15,6 +15,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import network.orion.core.commands.reminders.CreateReminder
 import network.orion.core.health.CoreReadiness
 import network.orion.core.ingress.*
 import network.orion.core.ipc.*
@@ -46,6 +47,7 @@ internal class OrionVoiceIngress(
     private val transcriptPreview: OrionVoiceTranscriptPreview? = null,
     private val timeSource: TimeSource = TimeSource.Monotonic,
     private val foregroundReminder: ((OrionAmbientCommitment) -> String)? = null,
+    private val requestedReminder: ((CreateReminder) -> String)? = null,
 ) {
     private val router = OrionIntentRouter()
     private val results = LinkedHashMap<UUID, List<VoiceCoreResponse>>()
@@ -162,13 +164,18 @@ internal class OrionVoiceIngress(
                     turn.work = null
                     LiveQuestion(id, turn).also { question = it }
                 } else {
-                    turn.reply = try {
-                        checkNotNull(replyToRead(id, work.route, work.request.sessionId, reminder, liveTurn = work.watched))
+                    val reply = try {
+                        checkNotNull(replyToRead(id, work.route, work.request.sessionId, reminder, liveTurn = work.watched,
+                            capturedAt = work.request.capturedAt))
                     } catch (cancelled: CancellationException) {
                         throw cancelled
                     } catch (_: RuntimeException) {
                         listOf(terminal(id, OrionVoiceTerminalState.FAILED, error = OrionVoiceErrorCode.EXECUTION_FAILED))
                     }
+                    if (reminder != null && work.watched) reply.firstOrNull()?.textDelta?.let { answer ->
+                        transcriptPreview?.stageExchange(work.request.sessionId, work.request.text, answer, OrionMemoryOrigin.SYSTEM_DERIVED)
+                    }
+                    turn.reply = reply
                     turn.work = null
                     null
                 }
@@ -298,13 +305,18 @@ internal class OrionVoiceIngress(
         return LocalIngressDisposition.CONSUMED
     }
 
-    private fun replyToRead(id: UUID, route: OrionIntentRoute, sessionId: UUID, reminder: OrionReminderTurn?, liveTurn: Boolean): List<VoiceCoreResponse>? {
+    private fun replyToRead(id: UUID, route: OrionIntentRoute, sessionId: UUID, reminder: OrionReminderTurn?,
+        liveTurn: Boolean, capturedAt: Instant? = null): List<VoiceCoreResponse>? {
         val text = if (reminder is OrionReminderQuestion) {
             reminder.question
         } else if (reminder is OrionReminderDeclined) {
             reminder.message
         } else if (reminder is OrionSpokenReminder) {
-            if (liveTurn && reminder.automaticReminder != null && foregroundReminder != null && transcriptPreview?.watchesReminders(sessionId) == true) {
+            val requested = capturedAt?.let { reminder.requestedCommand(id, it, ZoneId.systemDefault()) }
+            val activeDialogue = liveTurn && transcriptPreview?.watchesReminders(sessionId) == true
+            if (activeDialogue && requested != null && requestedReminder != null) {
+                requestedReminder.invoke(requested)
+            } else if (activeDialogue && reminder.automaticReminder != null && foregroundReminder != null) {
                 foregroundReminder.invoke(reminder.automaticReminder)
             } else if (transcriptPreview?.publishReminder(sessionId, reminder) == true) {
                 reminder.reviewMessage

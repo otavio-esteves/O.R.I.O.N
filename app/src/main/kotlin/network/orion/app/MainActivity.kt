@@ -263,10 +263,12 @@ class MainActivity : ComponentActivity() {
                         }
                         is network.orion.app.chat.OrionWrittenDraft.Timer -> "Timers"
                         is network.orion.app.chat.OrionWrittenDraft.Reminder -> {
-                            if (draft.automaticReminder != null) {
+                            val requested = draft.requested?.requestedCommand(UUID.randomUUID(), now, zone)
+                            if (draft.automaticReminder != null || requested != null) {
                                 if (!chatController.submitLocal(text) {
                                     kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                        runtime.scheduleForegroundReminder(draft.automaticReminder)
+                                        if (requested != null) runtime.scheduleRequestedReminder(requested)
+                                        else runtime.scheduleForegroundReminder(checkNotNull(draft.automaticReminder))
                                     }
                                 }) return false
                                 chatDraft = ""

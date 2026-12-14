@@ -14,13 +14,14 @@ import network.orion.core.orchestrator.chat.OrionChatInputPolicy
 import network.orion.core.orchestrator.reminders.ReminderGateway
 import network.orion.core.orchestrator.routing.OrionIntentRouter
 
-/** Interprets a direct reminder request for review in the active voice UI. */
+/** A reminder interpreted in the active dialogue, including requests still subject to review. */
 @ConsistentCopyVisibility
 internal data class OrionSpokenReminder private constructor(
     val title: String,
     val afterMinutes: Long?,
     val civilTime: ZonedDateTime? = null,
     val automaticReminder: OrionAmbientCommitment? = null,
+    val explicitlyRequested: Boolean = false,
 ) : OrionReminderTurn {
     override fun toString() = "OrionSpokenReminder(<redacted>)"
 
@@ -34,15 +35,28 @@ internal data class OrionSpokenReminder private constructor(
         civilTime?.let { CreateReminder(id, title, it.toInstant(), it.zone, id, trace) }
             ?: afterMinutes?.let { gateway.prepareCreate(id, title, it, id, trace) }
 
+    fun asExplicitRequest() = copy(explicitlyRequested = true)
+
+    fun fixRelativeTime(now: Instant, zone: ZoneId) = afterMinutes?.let {
+        copy(afterMinutes = null, civilTime = now.plusSeconds(it * 60).atZone(zone))
+    } ?: this
+
+    fun requestedCommand(id: UUID, heardAt: Instant, zone: ZoneId): CreateReminder? {
+        if (!explicitlyRequested) return null
+        val due = civilTime?.toInstant() ?: heardAt.plusSeconds(checkNotNull(afterMinutes) * 60)
+        return CreateReminder(id, title, Instant.ofEpochMilli(due.toEpochMilli()), civilTime?.zone ?: zone, id, id)
+    }
+
     companion object {
         private val REVIEW_TIME = DateTimeFormatter.ofPattern("dd/MM 'às' HH:mm")
-        private const val REMIND_ME = "(?:me lembr[ea]|lembre-me)"
-        private const val CREATE = "(?:(?:cri[ea]|criar|coloque|coloca|adicion[ea]|quero(?: criar)?) (?:um )?)?lembrete"
+        private const val REMIND_ME = "(?:me lembrar?|me lembre|lembre-me)"
+        private const val CREATE = "(?:(?:cri[ea]|criar|coloque|colocar?|adicion[ea]r?|program[ea]r?|quero(?: criar)?) (?:(?:um|o) )?)?lembrete"
+        private const val ABOUT = "d[aeo]"
         private const val DELAY = "(?:daqui +a|em) +(?<amount>[0-9]{1,6}|[\\p{L} ]{1,18}?) +(?<unit>minutos?|horas?)"
-        private val titleFirst = Regex("(?:$REMIND_ME de|$CREATE (?:para|de)) +(?<title>.+?) +$DELAY[.!?]?", RegexOption.IGNORE_CASE)
-        private val delayFirst = Regex("(?:$REMIND_ME|$CREATE) +$DELAY +(?:de|para) +(?<title>.+?)[.!?]?", RegexOption.IGNORE_CASE)
+        private val titleFirst = Regex("(?:$REMIND_ME $ABOUT|$CREATE (?:para|$ABOUT)) +(?<title>.+?) +$DELAY[.!?]?", RegexOption.IGNORE_CASE)
+        private val delayFirst = Regex("(?:$REMIND_ME|$CREATE) +$DELAY +(?:$ABOUT|para) +(?<title>.+?)[.!?]?", RegexOption.IGNORE_CASE)
         private val additionalDelay = Regex("\\b$DELAY\\b", RegexOption.IGNORE_CASE)
-        private val requestWithTitle = Regex("(?:$REMIND_ME(?: de (.+))?|$CREATE(?: (?:para|de) (.+))?)", RegexOption.IGNORE_CASE)
+        private val requestWithTitle = Regex("(?:$REMIND_ME(?: $ABOUT (.+))?|$CREATE(?: (?:para|$ABOUT) (.+))?)", RegexOption.IGNORE_CASE)
         private val day = Regex("""(?:depois de amanh[ãa]|amanh[ãa]|hoje)\b""", RegexOption.IGNORE_CASE)
         private val timeStart = Regex("""(?<!\S)(?:depois de amanh[ãa]|amanh[ãa]|hoje|[àa]s?|ao|meio[- ]dia|\d{1,2}(?:h\d{0,2}|:\d{2}))\b""", RegexOption.IGNORE_CASE)
         private val numericClock = Regex("""(?:[àa]s? +)?\d+(?:[h:]|\b)""", RegexOption.IGNORE_CASE)

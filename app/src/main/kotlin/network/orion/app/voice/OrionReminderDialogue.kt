@@ -7,6 +7,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import network.orion.core.orchestrator.chat.OrionChatInputPolicy
+import network.orion.core.orchestrator.routing.explicitRequestBody
 import network.orion.core.orchestrator.routing.withoutConversationalOpening
 import network.orion.core.orchestrator.routing.withoutOrionAddress
 
@@ -41,11 +42,15 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
         if (OrionChatInputPolicy.validate(text) != null) return null
         val literalReply = withoutOrionAddress(text).trimEnd()
         val phrase = withoutConversationalOpening(text).trimEnd()
+        val request = if (politeReminder.containsMatchIn(phrase)) phrase.replaceFirst(politeReminder, "").removeSuffix("?")
+            .takeUnless { '?' in it } else explicitRequestBody(text)?.trimEnd()
         if (spoken) verifyUncertainRequest(phrase, now, zone)?.let { return it }
         if (spoken && phrase.trimEnd('.', '!', '?', ',', '…').equals("lembrete", ignoreCase = true)) {
             return keepDetails(OrionReminderDetails(), now, zone, time.markNow())
         }
-        if ('?' in text) {
+        val affirmative = spoken && yes.matches(literalReply)
+        val answersPendingQuestion = affirmative && (previous is Pending.Word || previous is Pending.Verify)
+        if (request == null && '?' in text && !answersPendingQuestion) {
             if (!spoken || !phrase.endsWith('?') || phrase.indexOf('?') != phrase.lastIndex) return null
             val statement = phrase.dropLast(1).replaceFirst(impersonalMeeting, "Tenho ")
             val result = OrionAmbientCommitment.interpretForReview(statement, now, zone, spoken = true)
@@ -59,15 +64,15 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
         when (previous) {
             is Pending.Word -> if (spoken && zone == previous.zone && now >= previous.heardAt) {
                 if (no.matches(literalReply)) return ReminderWordDeclined
-                if (yesWord.matches(literalReply)) {
+                if (affirmative) {
                     val due = (previous.candidate as? OrionSpokenReminder)?.civilTime?.toInstant()
                     if (due != null && due <= now) return null
-                    return keepDetails(previous.candidate, now, zone, previous.askedAt)
+                    return keepRequest(previous.candidate, now, zone, previous.askedAt)
                 }
             }
             is Pending.Details -> if (zone == previous.zone && now >= previous.heardAt) {
                 val result = OrionSpokenReminder.answer(previous.prompt, literalReply, now, zone)
-                if (result != null) return keepDetails(result, now, zone, previous.askedAt)
+                if (result != null) return keepRequest(result, now, zone, previous.askedAt)
             }
             is Pending.Time -> if (zone == previous.question.zone && (!previous.offerAfterAnswer || spoken)) {
                 when (val reply = previous.question.interpretAnswer(text, now, spoken)) {
@@ -86,15 +91,18 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
                 }
             }
             is Pending.Verify -> if (spoken && zone == previous.candidate.zone && now >= previous.heardAt && now < previous.candidate.startsAt) {
-                if (yes.matches(text.trim())) {
+                if (affirmative) {
                     if (previous.offeredNotice != null && previous.offeredNotice <= now) return offerMeeting(previous.candidate, now)
                     return OrionSpokenReminder.forCommitment(previous.candidate, now)
                 }
-                if (no.matches(text.trim())) return previous.decline
+                if (no.matches(literalReply)) return previous.decline
             }
             null -> Unit
         }
-        OrionSpokenReminder.parse(phrase)?.let { return it }
+        if (request != null) {
+            val requested = OrionSpokenReminder.parse(request) ?: OrionSpokenReminder.directRequest(request, now, zone)
+            requested?.let { return keepRequest(it, now, zone, time.markNow()) }
+        }
         if (spoken) verifyUncertainMeeting(phrase, arielAddress.find(text.trim()), now, zone)?.let { return it }
         return when (val result = OrionAmbientCommitment.interpretForReview(phrase, now, zone, spoken = spoken)) {
             is OrionCommitmentInterpretation.Ready -> OrionSpokenReminder.forCommitment(result.commitment, now)
@@ -102,8 +110,7 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
                 pending = Pending.Time(result, time.markNow())
                 OrionReminderQuestion(result.question)
             }
-            OrionCommitmentInterpretation.Unrecognized ->
-                OrionSpokenReminder.directRequest(phrase, now, zone)?.let { keepDetails(it, now, zone, time.markNow()) }
+            OrionCommitmentInterpretation.Unrecognized -> null
         }
     }
 
@@ -125,6 +132,9 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
         return turn
     }
 
+    private fun keepRequest(turn: OrionReminderTurn, now: Instant, zone: ZoneId, askedAt: TimeMark): OrionReminderTurn =
+        if (turn is OrionSpokenReminder) turn.asExplicitRequest() else keepDetails(turn, now, zone, askedAt)
+
     private fun verifyUncertainRequest(phrase: String, now: Instant, zone: ZoneId): OrionReminderQuestion? {
         val candidate = when {
             uncertainReminderWord.matches(phrase) -> OrionReminderDetails()
@@ -143,7 +153,8 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
             else -> {
                 val header = requestWithUncertainWord.matchAt(phrase, 0) ?: return null
                 val suggested = "Crie um lembrete" + phrase.substring(header.value.length)
-                OrionSpokenReminder.directRequest(suggested, now, zone) ?: return null
+                OrionSpokenReminder.parse(suggested)?.fixRelativeTime(now, zone)
+                    ?: OrionSpokenReminder.directRequest(suggested, now, zone) ?: return null
             }
         }
         val question = when (candidate) {
@@ -182,11 +193,11 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
         val impersonalMeeting = Regex("""^tem +(?=(?:uma +)?reuni[ãa]o\b)""", RegexOption.IGNORE_CASE)
         val uncertainNoon = Regex("""\bmeio[- ]dia de meia\b""", RegexOption.IGNORE_CASE)
         val arielAddress = Regex("""^ariel[,.!]? +(?=(?:(?:eu +)?tenho|minha)\b)""", RegexOption.IGNORE_CASE)
-        val uncertainReminderWord = Regex("""(?:e[mn]bridge|tem bridge)[.!,?…]*""", RegexOption.IGNORE_CASE)
+        val uncertainReminderWord = Regex("""(?:e[mn]bridge|tem bridge|embrete)[.!,?…]*""", RegexOption.IGNORE_CASE)
         val appointmentFragment = Regex("""^em +uma +(?=(?:consulta|reuni[ãa]o)\b)""", RegexOption.IGNORE_CASE)
-        val requestWithUncertainWord = Regex("""(?:cri[ae]|criar|coloque|coloca|quero(?: criar)?) +um +(?:e[mn]bridge|tem bridge)(?= +(?:para|de) +)""", RegexOption.IGNORE_CASE)
-        val yesWord = Regex("""sim[.!]?""", RegexOption.IGNORE_CASE)
-        val yes = Regex("sim(?:[,.!]? +[ée] esse hor[áa]rio)?[.!]?", RegexOption.IGNORE_CASE)
+        val requestWithUncertainWord = Regex("""(?:cri[ae]|criar|coloque|coloca|adicione|adiciona|programe|quero(?: criar)?) +(?:um |o )?(?:e[mn]bridge|tem bridge|embrete)(?= +(?:para|de|daqui|em) +)""", RegexOption.IGNORE_CASE)
+        val politeReminder = Regex("""^(?:por favor,? +)?(?:voc[êe] +)?(?:pode|poderia) +(?=me lembrar\b)""", RegexOption.IGNORE_CASE)
+        val yes = Regex("""(?:sim[.?!…]?|(?:sim[,.!]? +)?(?:pode (?:criar|programar|agendar)|[ée] (?:isso|esse hor[áa]rio))[.!…]?)""", RegexOption.IGNORE_CASE)
         val no = Regex("(?:n[ãa]o|(?:(?:n[ãa]o|ent[ãa]o)[,.!]? +)?outro hor[áa]rio)[.!]?", RegexOption.IGNORE_CASE)
     }
 }

@@ -443,6 +443,9 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
     internal fun scheduleForegroundReminder(commitment: network.orion.app.voice.OrionAmbientCommitment): String =
         reminderDelivery?.automaticReminder?.submit(commitment) ?: network.orion.app.reminderdelivery.OrionForegroundReminder.UNAVAILABLE
 
+    internal fun scheduleRequestedReminder(command: network.orion.core.commands.reminders.CreateReminder): String =
+        reminderDelivery?.automaticReminder?.submitRequested(command) ?: network.orion.app.reminderdelivery.OrionForegroundReminder.UNAVAILABLE
+
     internal fun noteForegroundInteraction() {
         lastForegroundInteraction = clock.wallNow()
     }
@@ -607,7 +610,8 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
                         ?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } },
                     db.tasks()::openVoiceTaskCount, kernel::prepareVoiceTask,
                     conversationScope = scope.takeIf { OrionS21CortexPreview.enabled }, answerQuestion = ::answerVoiceQuestion,
-                    transcriptPreview = voiceTranscriptPreview, foregroundReminder = ::scheduleForegroundReminder)
+                    transcriptPreview = voiceTranscriptPreview, foregroundReminder = ::scheduleForegroundReminder,
+                    requestedReminder = ::scheduleRequestedReminder)
                 reminderKernel = OrionReminderKernel(db, OrionFieldEncryption(keys), clock, taskStartupBarrier,
                     reminderAdmissions, { health.value.core.readiness }, { taskStorageReady })
                 timerKernel = OrionTimerKernel(db, OrionFieldEncryption(keys), clock, taskStartupBarrier,

@@ -20,6 +20,7 @@ import network.orion.app.voice.OrionAmbientCommitment
 import network.orion.app.voice.OrionAmbientReminderPreparation
 import network.orion.core.skills.metadata.SkillDescriptor
 import network.orion.core.skills.metadata.reminders.OrionMeetingReminderDescriptor
+import network.orion.core.skills.metadata.reminders.OrionRequestedReminderDescriptor
 import network.orion.core.skills.metadata.reminders.OrionWorkdayReminderDescriptor
 import network.orion.core.skills.metadata.reminders.OrionAmbientReminderDescriptor
 import network.orion.core.skills.metadata.reminders.OrionSpokenReminderDescriptor
@@ -66,8 +67,11 @@ internal class OrionReminderDeliveryRunner(
                 metadata.idempotencyKey != OrionAmbientReminderPreparation.commitmentKey(commitment).toString()) return null
             Plan(OrionAmbientReminderPreparation.normalized(id, commitment, revision), OrionAmbientReminderDescriptor.value,
                 commitment.spokenNotice, startsAt, revision)
-        } else if (stored.request.skill in setOf(OrionWorkdayReminderDescriptor.NAME, OrionMeetingReminderDescriptor.NAME)) {
-            val notice = OrionForegroundNotice.read(stored.request.canonicalNormalizedArguments) ?: return null
+        } else if (stored.request.skill in setOf(OrionWorkdayReminderDescriptor.NAME, OrionMeetingReminderDescriptor.NAME,
+                OrionRequestedReminderDescriptor.NAME)) {
+            val fields = stored.request.canonicalNormalizedArguments
+            val notice = (if (stored.request.skill == OrionRequestedReminderDescriptor.NAME) OrionRequestedReminderNotice.read(fields)
+                else OrionForegroundNotice.read(fields)) ?: return null
             if (stored.requiresConfirmation || reminderId != notice.id || id != notice.id || row.fireGeneration != 1L ||
                 row.zoneId != notice.zone.id || due != notice.due || metadata.idempotencyKey != id.toString()) return null
             Plan(notice.normalized(), notice.descriptor, notice.speech, notice.expiresAt)

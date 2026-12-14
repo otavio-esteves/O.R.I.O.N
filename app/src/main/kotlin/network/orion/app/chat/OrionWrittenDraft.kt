@@ -20,7 +20,9 @@ internal sealed class OrionWrittenDraft {
     class AskTime(val question: String) : OrionWrittenDraft()
     class Task(val title: String) : OrionWrittenDraft()
     class Timer(val title: String, val seconds: Long) : OrionWrittenDraft()
-    class Reminder(val title: String, val afterMinutes: Long?, val civilTime: ZonedDateTime?, val reviewMessage: String, val automaticReminder: network.orion.app.voice.OrionAmbientCommitment? = null) : OrionWrittenDraft()
+    class Reminder(val title: String, val afterMinutes: Long?, val civilTime: ZonedDateTime?, val reviewMessage: String,
+        val automaticReminder: network.orion.app.voice.OrionAmbientCommitment? = null,
+        val requested: OrionSpokenReminder? = null) : OrionWrittenDraft()
     class Memory(val content: String) : OrionWrittenDraft()
 }
 
@@ -51,7 +53,8 @@ internal fun parseWrittenDraft(
     text: String, now: Instant, zone: ZoneId, dialogue: OrionReminderDialogue = OrionReminderDialogue(),
 ): OrionWrittenDraft? {
     when (val turn = dialogue.interpret(text, now, zone)) {
-        is OrionSpokenReminder -> return OrionWrittenDraft.Reminder(turn.title, turn.afterMinutes, turn.civilTime, turn.reviewMessage, turn.automaticReminder)
+        is OrionSpokenReminder -> return OrionWrittenDraft.Reminder(turn.title, turn.afterMinutes, turn.civilTime, turn.reviewMessage,
+            turn.automaticReminder, turn.takeIf { it.explicitlyRequested })
         is OrionReminderQuestion -> return OrionWrittenDraft.AskTime(turn.question)
         is network.orion.app.voice.OrionReminderDeclined, null -> Unit
     }

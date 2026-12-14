@@ -249,6 +249,84 @@ class OrionReminderDeliveryPipelineTest {
     @Test fun declaredFourThirtyMeetingBypassesConversationAndPersistsInOneVoiceTurn() =
         verifyFourThirtyConversation("Tenho uma reunião quatro e meia.")
 
+    @Test fun completeChatRequestSchedulesWithoutReviewAndReplayKeepsTheOriginalTitle() {
+        val draft = parseWrittenDraft("Me lembre de ligar para Ana daqui a dez minutos.", wall, zone) as OrionWrittenDraft.Reminder
+        val command = checkNotNull(checkNotNull(draft.requested).requestedCommand(UUID.randomUUID(), wall, zone))
+        channel.onWindowFocus(false)
+        assertEquals(OrionForegroundReminder.UNAVAILABLE, pipeline.automaticReminder.submitRequested(command))
+        assertTrue(db.reminderSchedules().schedulingPage().isEmpty())
+        channel.onWindowFocus(true)
+        val receipt = pipeline.automaticReminder.submitRequested(command)
+        assertTrue(receipt, receipt.contains("programado"))
+        assertEquals(receipt, pipeline.automaticReminder.submitRequested(command))
+        assertFalse(pipeline.automaticReminder.submitRequested(command.copy(title = "Outro assunto")).contains("programado"))
+        val row = db.reminderSchedules().schedulingPage().single()
+        assertEquals(wall.plusSeconds(600).toEpochMilli(), row.scheduledAt)
+        val query = network.orion.data.reminders.OrionReminderQuery(db, encryption, clock)
+        assertEquals("ligar para Ana", query.find(command.reminderId)?.title)
+    }
+
+    @Test fun spokenAssentCompletesTheExistingRequestAndReplaysWithoutDuplicateDelivery() = runBlocking {
+        zone = ZoneId.systemDefault()
+        val day = java.time.LocalDate.of(2026, 11, 7)
+        wall = day.atTime(10, 0).atZone(zone).toInstant()
+        val ui = ForegroundVoiceFixture()
+        var cortexCalls = 0
+        val ingress = OrionVoiceIngress(db, encryption, clock, barrier, { CoreReadiness.DEGRADED_SAFE }, { true },
+            { 60 }, { 0 }, { error("Unexpected task") }, conversationScope = this,
+            answerQuestion = { _, _, _ -> cortexCalls++; null }, transcriptPreview = ui.preview,
+            requestedReminder = pipeline.automaticReminder::submitRequested)
+        try {
+            ui.main { ui.controller.begin() }
+            fun say(text: String): VoiceUtteranceRequest {
+                val turn = ui.voice.turns.last()
+                ui.emit(turn, OrionVoiceSessionState.LISTENING)
+                val request = VoiceUtteranceRequest(IpcSchemaVersion(1), UUID.randomUUID(), UUID.fromString(turn.id),
+                    text, true, "pt-BR", wall, OrionVoiceSource.PUSH_TO_TALK, 0, UUID.randomUUID())
+                assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(request))
+                ingress.drain()
+                val reply = checkNotNull(ingress.responses(request.requestId).first().textDelta)
+                ui.emit(turn, OrionVoiceSessionState.SUCCEEDED, reply)
+                return request
+            }
+            say("Orion, coloque um embrete para ligar para Enbridge hoje às onze.")
+            assertTrue(checkNotNull(ui.completedReply).endsWith('?'))
+            assertTrue(db.reminderSchedules().schedulingPage().isEmpty())
+            assertEquals(2, ui.voice.turns.size)
+
+            val accepted = say("Sim, pode criar.")
+            assertTrue(checkNotNull(ui.completedReply).contains("programado"))
+            assertEquals(2, ui.voice.turns.size)
+            assertEquals(0, cortexCalls)
+            assertNull(ui.controller.reminder.value)
+            assertEquals(OrionVoiceAdmission.DUPLICATE_REQUEST, ingress.submit(accepted))
+            ingress.drain()
+            val row = db.reminderSchedules().schedulingPage().single()
+            val id = UUID.fromString(row.reminderId)
+            assertEquals(day.atTime(11, 0).atZone(zone).toInstant().toEpochMilli(), row.scheduledAt)
+            val query = network.orion.data.reminders.OrionReminderQuery(db, encryption, clock)
+            assertEquals("ligar para Enbridge", query.find(id)?.title)
+            assertFalse(checkNotNull(db.actions().find(row.reminderId)).requiresConfirmation)
+
+            channel.close()
+            barrier.beginRecovery()
+            db.close()
+            open()
+            val scheduler = coordinator(register = true)
+            assertTrue(scheduler.reconcileOne(id))
+            wall = Instant.ofEpochMilli(row.scheduledAt)
+            assertEquals(id.toString(), db.reminderSchedules().dueDeliveryPage(now = row.scheduledAt).single().reminderId)
+            assertNotNull(scheduler.acceptAlarm(id, 1))
+            assertEquals(ReminderDeliveryOutcome.POSTED, scheduler.deliverAcceptedAlarm(id, 1))
+            assertEquals(ReminderDeliveryOutcome.POSTED, pipeline.executeDue(id, 1))
+            assertEquals(1, invocations)
+            assertTrue(spoken.isEmpty())
+        } finally {
+            ui.main { ui.controller.close() }
+            ingress.closeConversation()
+        }
+    }
+
     private fun verifyFourThirtyConversation(transcript: String, needsTimeRepair: Boolean = false) = runBlocking {
         zone = ZoneId.systemDefault()
         val day = java.time.LocalDate.of(2026, 11, 7)
