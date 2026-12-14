@@ -10,7 +10,7 @@ QUALIFICATION_ONLY = {
 
 SELECTED = {
     'network.orion.app.chat.OrionChatScreenTest': {
-        'actualChatFastPathsAndDurableExactConfirmationWorkWithoutCortex',
+        'actualChatFastPathsCreateTasksDirectlyAndSurviveRecreationWithoutCortex',
         'rejectedTaskDraftRemainsEditableAndCanBeCorrected',
         'afterWorkErrandAsksForTimeAndSchedulesInChat',
         'colloquialMeetingInChatAsksForItsPeriodAndShowsTheSavedNotice',
@@ -143,6 +143,10 @@ F9_SELECTED = {
         'requiresCompletedPlaybackToReportSuccess',
     },
     'network.orion.app.reminderdelivery.OrionReminderDeliveryPipelineTest': {
+        'completeChatRequestSchedulesWithoutReviewAndReplayKeepsTheOriginalTitle',
+        'spokenAssentCompletesTheExistingRequestAndReplaysWithoutDuplicateDelivery',
+        'rawTranscriptAndAttributedNegationCannotCreateAnAmbientReminder',
+        'changedAmbientGrantRejectsPendingObservationDuringRecovery',
         'foregroundWorkdayNoticeSurvivesReopenAndDeliversOnce',
         'declaredMeetingCreatesOneDurableNoticeAndDeliversAtElevenTwenty',
         'legacyForegroundTitleRequiresTheBoundNoticeAndExactEncryptedTitle',
@@ -194,6 +198,7 @@ F9_SELECTED = {
         'aDuplicateDeliveryRestoresThePreviewOfTheSameForegroundTurn',
     },
     'network.orion.app.voice.OrionVoiceIngressTest': {
+        'activeFalarRoutesLocalCreationsWithoutAskingCortexOrRepeatingTheTurn',
         'liveCognitiveRequestStaysInMemoryAndCancellationPreventsAReply',
         'readOnlyVoiceWorkWaitsInMemoryAndExpiresWithoutReplayingAfterRecovery',
         'partialNeverEnqueuesAndRecoveryProcessesFinalOnlyOnce',
