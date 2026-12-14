@@ -67,9 +67,23 @@ internal class OrionVoiceTranscriptPreview {
     @Synchronized fun watchesReminders(sessionId: UUID): Boolean =
         active?.takeIf { it.sessionId == sessionId }?.reminder != null
 
-    @Synchronized fun interpretReminder(sessionId: UUID, text: String, capturedAt: Instant, zone: ZoneId): OrionReminderTurn? {
+    fun interpretReminder(sessionId: UUID, text: String, capturedAt: Instant, zone: ZoneId): OrionReminderTurn? =
+        inspectReminder(sessionId, text, capturedAt, zone)?.also { it.accept() }?.turn
+
+    class ReminderReading(val turn: OrionReminderTurn?, val accept: () -> Unit)
+
+    @Synchronized fun inspectReminder(sessionId: UUID, text: String, capturedAt: Instant, zone: ZoneId): ReminderReading? {
         val current = active?.takeIf { it.sessionId == sessionId && it.reminder != null } ?: return null
-        return current.dialogue.interpretSpoken(text, capturedAt, zone).also { current.requestedTime = it is OrionReminderQuestion }
+        val fork = current.dialogue.fork()
+        val turn = fork.interpretSpoken(text, capturedAt, zone)
+        return ReminderReading(turn) {
+            synchronized(this) {
+                if (active === current) {
+                    current.dialogue.accept(fork)
+                    current.requestedTime = turn is OrionReminderQuestion
+                }
+            }
+        }
     }
 
     @Synchronized fun expectsTimeAnswer(sessionId: UUID): Boolean =

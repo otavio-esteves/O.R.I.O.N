@@ -15,6 +15,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import network.orion.app.tasks.OrionCreateTaskActionStore
 import network.orion.app.chat.OrionWrittenDraft
+import network.orion.app.reminderdelivery.OrionDialogueNotice
 import network.orion.core.actions.IdempotencyKeyPolicy
 import network.orion.core.commands.tasks.OrionCreateTaskPreparer
 import network.orion.core.health.CoreReadiness
@@ -35,6 +36,95 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class OrionVoiceIngressTest {
+    @Test fun acceptedDialogueMutationsSurviveReopenAndKeepTheirOriginalIdentity() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val name = "orion-voice-dialogue-${UUID.randomUUID()}.db"
+        fun withDatabase(block: (OrionDatabase) -> Unit) {
+            val db = Room.databaseBuilder(context, OrionDatabase::class.java, name).build()
+            try { block(db) } finally { db.close() }
+        }
+        val captured = Instant.parse("2026-11-21T12:00:00Z")
+        var now = captured
+        var readiness = CoreReadiness.RECOVERING
+        var foreground = true
+        val barrier = StartupBarrier()
+        val recovery = barrier.beginRecovery()
+        val key = FieldKeyResult.Available(1, SecretKeySpec(ByteArray(32), "AES"))
+        val crypto = OrionFieldEncryption(object : FieldKeyProvider {
+            override fun currentKey() = key
+            override fun keyForVersion(version: Int) = key
+        })
+        val session = UUID.randomUUID()
+        val preview = OrionVoiceTranscriptPreview().apply { watch(session, MutableStateFlow(null), MutableStateFlow(null)) }
+        val creations = linkedMapOf<UUID, OrionWrittenDraft.Creation>()
+        val notices = linkedMapOf<UUID, OrionDialogueNotice>()
+        fun ingress(db: OrionDatabase, livePreview: OrionVoiceTranscriptPreview? = null) =
+            OrionVoiceIngress(db, crypto, WallClock { now }, barrier, { readiness }, { true }, { 50 }, { 0 },
+                { error("A foreground request must not create an unconfirmed task proposal.") },
+                transcriptPreview = livePreview, dialogueAvailable = { foreground },
+                createDialogue = { draft, id, _ ->
+                    assertTrue(db.inTransaction())
+                    assertNull(creations.put(id, draft))
+                    OrionVoiceDialogueHandoff("Registrado.")
+                }, scheduleDialogueReminder = { notice ->
+                    assertTrue(db.inTransaction())
+                    assertNull(notices.put(notice.id, notice))
+                    OrionVoiceDialogueHandoff("Programado.")
+                })
+        fun request(text: String, id: UUID = UUID.randomUUID(), correlation: UUID = UUID.randomUUID(),
+            heardAt: Instant = captured) =
+            VoiceUtteranceRequest(IpcSchemaVersion(1), id, session, text, true, "pt-BR", heardAt,
+                OrionVoiceSource.PUSH_TO_TALK, 0, correlation)
+        val task = request("Orion, preciso comprar café.")
+        val timer = request("Inicie um timer de cinco minutos.")
+        val reminder = request("Me lembre de ligar daqui a dez minutos.")
+        val cancelled = request("Preciso pagar a conta.")
+        val expired = request("Timer de um minuto.", heardAt = captured.minusSeconds(29))
+        try {
+            withDatabase { db ->
+                val voice = ingress(db, preview)
+                for (input in listOf(task, timer, reminder, cancelled, expired)) {
+                    assertEquals(OrionVoiceAdmission.QUEUED_DURING_RECOVERY, voice.submit(input))
+                    assertEquals(OrionVoiceResponseKind.STATUS, voice.responses(input.requestId).single().kind)
+                }
+                val queued = db.ingress().queued(10)
+                assertEquals(5, queued.size)
+                assertTrue(queued.all { it.payloadEnvelope.isNotEmpty() && it.payloadSensitivity == Sensitivity.SENSITIVE })
+                assertTrue(voice.cancel(cancelled.requestId))
+                voice.drain()
+                assertTrue(creations.isEmpty())
+                assertTrue(notices.isEmpty())
+            }
+            withDatabase { db ->
+                val voice = ingress(db)
+                assertEquals(OrionVoiceAdmission.DUPLICATE_REQUEST, voice.submit(reminder))
+                val changed = request("Me lembre de estudar daqui a dez minutos.", reminder.requestId, reminder.correlationId)
+                assertEquals(OrionVoiceAdmission.REJECTED_INVALID, voice.submit(changed))
+                readiness = CoreReadiness.DEGRADED_SAFE
+                assertTrue(barrier.releaseAfterRecovery(recovery, readiness))
+                foreground = false
+                voice.drain()
+                assertTrue(creations.isEmpty())
+                assertTrue(notices.isEmpty())
+                assertEquals(OrionVoiceResponseKind.STATUS, voice.responses(task.requestId).single().kind)
+                assertEquals(OrionVoiceTerminalState.CANCELLED, voice.responses(cancelled.requestId).single().terminalState)
+                foreground = true
+                now = captured.plusSeconds(2)
+                repeat(2) { voice.drain() }
+                assertEquals(OrionVoiceTerminalState.TIMED_OUT, voice.responses(expired.requestId).single().terminalState)
+                assertEquals("comprar café", (creations.getValue(task.requestId) as OrionWrittenDraft.Task).title)
+                assertEquals(300L, (creations.getValue(timer.requestId) as OrionWrittenDraft.Timer).seconds)
+                assertEquals(2, creations.size)
+                assertEquals("ligar", notices.getValue(reminder.requestId).title)
+                assertEquals(captured.plusSeconds(600), notices.getValue(reminder.requestId).due)
+                assertEquals(OrionVoiceTerminalState.SUCCEEDED, voice.responses(reminder.requestId).last().terminalState)
+                assertEquals(OrionVoiceAdmission.DUPLICATE_REQUEST, ingress(db).submit(reminder))
+                assertEquals(1, notices.size)
+                assertTrue(db.ingress().queued(10).isEmpty())
+            }
+        } finally { context.deleteDatabase(name) }
+    }
+
     @Test fun activeFalarRoutesLocalCreationsWithoutAskingCortexOrRepeatingTheTurn() {
         val app = ApplicationProvider.getApplicationContext<Context>()
         val at = Instant.parse("2026-11-21T12:00:00Z")
@@ -53,7 +143,7 @@ class OrionVoiceIngressTest {
             val created = mutableListOf<OrionWrittenDraft.Creation>()
             val ingress = OrionVoiceIngress(db, crypto, WallClock { at }, barrier, { ready }, { true }, { 50 }, { 0 },
                 { error("Falar has an active dialogue") }, transcriptPreview = preview,
-                createDialogue = { draft, _ -> created.add(draft); "Registrado." })
+                createDialogue = { draft, _, _ -> created.add(draft); OrionVoiceDialogueHandoff("Registrado.") })
             for (text in listOf("Preciso comprar café.", "Coloque um timer de cinco minutos.", "Criar tarefa: buscar pão")) {
                 val request = VoiceUtteranceRequest(IpcSchemaVersion(1), UUID.randomUUID(), session,
                     text, true, "pt-BR", at, OrionVoiceSource.PUSH_TO_TALK, 0, UUID.randomUUID())
@@ -98,7 +188,7 @@ class OrionVoiceIngressTest {
                 started.complete(Unit)
                 finish.await()
             }, timeSource = elapsed, transcriptPreview = preview,
-            foregroundReminder = { error("An unregistered assistant turn cannot schedule a reminder.") })
+            scheduleDialogueReminder = { error("An unregistered assistant turn cannot schedule a reminder.") })
         try {
             for ((text, expected) in listOf("Órion?" to "Estou aqui.", "Oriental." to
                 "Ouvi “oriental”. Você quis me chamar ou quer saber algo sobre essa palavra?",

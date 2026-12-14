@@ -6,6 +6,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.UUID
 import network.orion.app.voice.OrionAmbientCommitment
+import network.orion.app.voice.OrionVoiceDialogueHandoff
 import network.orion.core.actions.ActionConfirmationBinding
 import network.orion.core.actions.ActionStatus
 import network.orion.core.actions.IdempotencyKeyPolicy
@@ -98,6 +99,14 @@ internal class OrionForegroundNotice(val eventAt: Instant, override val zone: Zo
                 notice.zone.id == row.zoneId && action.request == notice.normalized() }
         }
 
+        fun prepare(commitment: OrionAmbientCommitment, at: Instant): OrionForegroundNotice? {
+            val minutes = commitment.interactiveLeadMinutes ?: return null
+            val meeting = commitment.kind == OrionAmbientCommitment.Kind.MEETING && commitment.title == commitment.kind.label
+            if ((!commitment.workdayErrand && !meeting) || minutes !in 10..15) return null
+            val lead = if (meeting && commitment.startsAt.minusSeconds(minutes * 60L) <= at) 0 else minutes
+            return OrionForegroundNotice(commitment.startsAt, commitment.zone, lead, commitment.kind)
+        }
+
         fun read(value: String): OrionForegroundNotice? = try {
             val fields = value.split('|')
             if (fields.size == 4) OrionForegroundNotice(Instant.ofEpochMilli(fields[0].toLong()), ZoneId.of(fields[1]),
@@ -184,43 +193,53 @@ internal class OrionForegroundReminder(
     }, SCOPE)
     val ingress = DurableIngressCoordinator(store, barrier, readiness, storageAvailable)
 
-    fun submit(commitment: OrionAmbientCommitment): String {
-        val minutes = commitment.interactiveLeadMinutes ?: return UNAVAILABLE
-        val meeting = commitment.kind == OrionAmbientCommitment.Kind.MEETING && commitment.title == commitment.kind.label
-        if ((!commitment.workdayErrand && !meeting) || minutes !in 10..15) return UNAVAILABLE
-        val lead = if (meeting && commitment.startsAt.minusSeconds(minutes * 60L) <= clock.wallNow()) 0 else minutes
-        return submit(OrionForegroundNotice(commitment.startsAt, commitment.zone, lead, commitment.kind))
-    }
+    fun submit(commitment: OrionAmbientCommitment): String =
+        OrionForegroundNotice.prepare(commitment, clock.wallNow())?.let(::submit) ?: UNAVAILABLE
 
     fun submitRequested(command: CreateReminder): String =
         OrionRequestedReminderNotice.prepare(command)?.let(::submit) ?: UNAVAILABLE
 
-    private fun submit(notice: OrionDialogueNotice): String {
+    private fun submit(notice: OrionDialogueNotice): String =
+        enqueue(notice) ?: finish(notice)
+
+    fun submitFromVoice(notice: OrionDialogueNotice): OrionVoiceDialogueHandoff {
+        check(db.inTransaction())
+        val failure = enqueue(notice)
+        return if (failure != null) OrionVoiceDialogueHandoff(failure)
+            else OrionVoiceDialogueHandoff(QUEUED) { finish(notice) }
+    }
+
+    private fun enqueue(notice: OrionDialogueNotice): String? {
         if (!admissionAllowed() || !notice.eligible(clock.wallNow())) return UNAVAILABLE
         val bytes = notice.fields.toByteArray()
         val outcome = try {
             ingress.submit(DurableIngressRequest(notice.id, SCOPE, notice.id, SOURCE, notice.commandType, 1, Sensitivity.SENSITIVE,
-                false, null, bytes, 90000, keys(notice).retention.toMillis(), correlationId = notice.id))
+                false, null, bytes, 90_000L, keys(notice).retention.toMillis(), correlationId = notice.id))
         } finally { bytes.fill(0) }
         when (outcome) {
             DurableIngressOutcome.IDEMPOTENCY_CONFLICT, DurableIngressOutcome.INGRESS_ID_CONFLICT ->
                 return if (notice is OrionRequestedReminderNotice) "Já recebi esse pedido com outros dados. Confira em Lembretes."
                 else "Já existe um aviso para esse horário. Confira o horário em Lembretes."
-            DurableIngressOutcome.QUEUED, DurableIngressOutcome.DEDUP -> Unit
+            DurableIngressOutcome.QUEUED, DurableIngressOutcome.DEDUP -> return null
             else -> return UNAVAILABLE
         }
+    }
+
+    private fun finish(notice: OrionDialogueNotice): String {
+        check(!db.inTransaction())
         ingress.drain(25)
         handoffs.flush()
         val id = notice.id.toString()
         val row = db.reminders().find(id)
         if (row?.status == ReminderStatus.PENDING && row.deliveryActionId == id && row.scheduledAt == notice.due.toEpochMilli() &&
             db.actions().find(id)?.status == ActionStatus.CONFIRMED) return notice.message(clock.wallNow())
-        return if (db.ingress().find(id)?.status == DurableIngressStatus.QUEUED) "Pedido recebido. O lembrete aguarda processamento."
+        return if (db.ingress().find(id)?.status == DurableIngressStatus.QUEUED) QUEUED
             else UNAVAILABLE
     }
 
     companion object {
         const val UNAVAILABLE = "Não consegui programar o aviso. Confira a disponibilidade dos alertas em Lembretes."
+        private const val QUEUED = "Pedido recebido. O lembrete aguarda processamento."
         private const val SCOPE = "orion_workday_reminder_v1"
         private const val SOURCE = "FOREGROUND_DIALOGUE"
     }

@@ -145,6 +145,7 @@ F9_SELECTED = {
     'network.orion.app.reminderdelivery.OrionReminderDeliveryPipelineTest': {
         'completeChatRequestSchedulesWithoutReviewAndReplayKeepsTheOriginalTitle',
         'spokenAssentCompletesTheExistingRequestAndReplaysWithoutDuplicateDelivery',
+        'acceptedVoiceReminderRecoversWhenTheDomainDrainNeverStarted',
         'rawTranscriptAndAttributedNegationCannotCreateAnAmbientReminder',
         'changedAmbientGrantRejectsPendingObservationDuringRecovery',
         'foregroundWorkdayNoticeSurvivesReopenAndDeliversOnce',
@@ -198,6 +199,7 @@ F9_SELECTED = {
         'aDuplicateDeliveryRestoresThePreviewOfTheSameForegroundTurn',
     },
     'network.orion.app.voice.OrionVoiceIngressTest': {
+        'acceptedDialogueMutationsSurviveReopenAndKeepTheirOriginalIdentity',
         'activeFalarRoutesLocalCreationsWithoutAskingCortexOrRepeatingTheTurn',
         'liveCognitiveRequestStaysInMemoryAndCancellationPreventsAReply',
         'readOnlyVoiceWorkWaitsInMemoryAndExpiresWithoutReplayingAfterRecovery',

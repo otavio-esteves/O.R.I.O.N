@@ -78,7 +78,7 @@ internal class OrionTimerKernel(private val db: OrionDatabase, encryption: Orion
     }
     val ingress = DurableIngressCoordinator(queue, barrier, readiness, storageAvailable)
 
-    fun submitFromDialogue(command: CreateTimer): TimerOperationOutcome {
+    fun submitFromDialogue(command: CreateTimer, expiresAt: Long? = null): TimerOperationOutcome {
         val prepared = OrionCreateTimerPreparer.prepare(command) as? CreateTimerPreparation.Ready
             ?: return TimerOperationOutcome.REJECTED
         val timer = prepared.timer
@@ -86,25 +86,41 @@ internal class OrionTimerKernel(private val db: OrionDatabase, encryption: Orion
             return TimerOperationOutcome.UNAVAILABLE
         val wire = OrionTimerIngressWire(OrionTimerIngressWire.DIALOGUE_CREATE, timer.timerId,
             timer.idempotencyKey, timer.correlationId, timer.title, durationMillis = timer.durationMillis)
-        return submit(wire, timer.idempotencyKey)
+        return submit(wire, timer.idempotencyKey, expiresAt)
     }
 
-    fun submit(wire: OrionTimerIngressWire, producerKey: UUID): TimerOperationOutcome {
-        val clear = wire.encode()
+    fun submit(wire: OrionTimerIngressWire, producerKey: UUID): TimerOperationOutcome = submit(wire, producerKey, null)
+
+    private fun submit(wire: OrionTimerIngressWire, producerKey: UUID, expiresAt: Long?): TimerOperationOutcome {
+        check(expiresAt == null || db.inTransaction())
         val direct = wire.operation == OrionTimerIngressWire.DIALOGUE_CREATE
+        val lifetime = if (expiresAt != null) expiresAt - clock.wallNow().toEpochMilli()
+            else if (direct) 30_000L else Duration.ofDays(1).toMillis()
+        if (lifetime <= 0) return TimerOperationOutcome.REJECTED
+        val clear = wire.encode()
         val id = if (direct) producerKey else UUID.randomUUID()
         val outcome = try { ingress.submit(DurableIngressRequest(id, OrionTimerIngressWire.SCOPE, producerKey,
             OrionTimerIngressWire.SOURCE, OrionTimerIngressWire.TYPE, 1, Sensitivity.SENSITIVE, false, null, clear,
-            if (direct) 30_000L else Duration.ofDays(1).toMillis(),
+            lifetime,
             Duration.ofDays(90).toMillis(), correlationId = wire.trace)) }
         finally { clear.fill(0) }
         if (outcome !in setOf(DurableIngressOutcome.QUEUED, DurableIngressOutcome.DEDUP))
             return if (outcome in setOf(DurableIngressOutcome.IDEMPOTENCY_CONFLICT, DurableIngressOutcome.INGRESS_ID_CONFLICT))
                 TimerOperationOutcome.REJECTED else TimerOperationOutcome.UNAVAILABLE
+        if (expiresAt == null) ingress.drain(25)
+        return ingressOutcome(producerKey, wire.actionId != null || direct)
+    }
+
+    fun finishDialogue(producerKey: UUID): TimerOperationOutcome {
+        check(!db.inTransaction())
         ingress.drain(25)
+        return ingressOutcome(producerKey, appliedWhenConsumed = true)
+    }
+
+    private fun ingressOutcome(producerKey: UUID, appliedWhenConsumed: Boolean): TimerOperationOutcome {
         val row = db.ingress().findByKey(OrionTimerIngressWire.SCOPE, producerKey.toString()) ?: return TimerOperationOutcome.UNAVAILABLE
         return when (row.status) {
-            DurableIngressStatus.CONSUMED -> if (wire.actionId != null || direct)
+            DurableIngressStatus.CONSUMED -> if (appliedWhenConsumed)
                 TimerOperationOutcome.APPLIED else TimerOperationOutcome.QUEUED
             DurableIngressStatus.REJECTED, DurableIngressStatus.EXPIRED, DurableIngressStatus.FAILED -> TimerOperationOutcome.REJECTED
             else -> TimerOperationOutcome.QUEUED

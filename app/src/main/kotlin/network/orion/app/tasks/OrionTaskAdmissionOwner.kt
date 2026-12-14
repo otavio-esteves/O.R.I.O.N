@@ -161,6 +161,9 @@ internal class OrionTaskAdmissionOwner(
     @Synchronized fun admitDialogue(task: ValidatedCreateTask): OrionCreateTaskAdmission? =
         currentCreate(task, CreateTaskAdmissionOrigin.FOREGROUND_DIALOGUE)
 
+    @Synchronized fun hasForegroundChannel(): Boolean =
+        role == OrionProcessRole.MAIN && current?.activeForReplay() == true
+
     @Synchronized fun replayCreate(origin: OrionVerifiedTaskIngress): OrionCreateTaskAdmission? {
         val authority = when (origin.wire.operation) {
             "CREATE" -> CreateTaskAdmissionOrigin.EXPLICIT_USER_REQUEST

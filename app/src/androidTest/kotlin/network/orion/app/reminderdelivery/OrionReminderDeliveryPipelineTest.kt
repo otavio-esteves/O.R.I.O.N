@@ -42,6 +42,7 @@ import network.orion.voice.ipc.OrionVoiceWire
 import network.orion.voice.service.OrionVoiceSessionState
 import kotlinx.coroutines.flow.MutableStateFlow
 import network.orion.app.voice.OrionSpokenReminder
+import network.orion.app.voice.OrionVoiceDialogueHandoff
 import network.orion.app.voice.OrionReminderQuestion
 import network.orion.app.voice.OrionReminderDialogue
 import network.orion.core.commands.reminders.CreateReminder
@@ -282,7 +283,7 @@ class OrionReminderDeliveryPipelineTest {
         val ingress = OrionVoiceIngress(db, encryption, clock, barrier, { CoreReadiness.DEGRADED_SAFE }, { true },
             { 60 }, { 0 }, { error("Unexpected task") }, conversationScope = this,
             answerQuestion = { _, _, _ -> cortexCalls++; null }, transcriptPreview = ui.preview,
-            requestedReminder = pipeline.automaticReminder::submitRequested)
+            scheduleDialogueReminder = pipeline.automaticReminder::submitFromVoice)
         try {
             ui.main { ui.controller.begin() }
             fun say(text: String): VoiceUtteranceRequest {
@@ -334,6 +335,34 @@ class OrionReminderDeliveryPipelineTest {
         }
     }
 
+    @Test fun acceptedVoiceReminderRecoversWhenTheDomainDrainNeverStarted() {
+        val session = UUID.randomUUID()
+        val preview = OrionVoiceTranscriptPreview().apply { watch(session, MutableStateFlow(null), MutableStateFlow(null)) }
+        val id = UUID.randomUUID()
+        val request = VoiceUtteranceRequest(IpcSchemaVersion(1), id, session, "Me lembre de ligar daqui a dez minutos.",
+            true, "pt-BR", wall, OrionVoiceSource.PUSH_TO_TALK, 0, UUID.randomUUID())
+        val ingress = OrionVoiceIngress(db, encryption, clock, barrier, { CoreReadiness.DEGRADED_SAFE }, { true },
+            { 60 }, { 0 }, { error("Unexpected task") }, transcriptPreview = preview, scheduleDialogueReminder = { notice ->
+                val handoff = pipeline.automaticReminder.submitFromVoice(notice)
+                assertNotNull(handoff.afterCommit)
+                OrionVoiceDialogueHandoff(handoff.message)
+            })
+        assertEquals(OrionVoiceAdmission.ACCEPTED, ingress.submit(request))
+        assertEquals(1, db.ingress().queued(10).size)
+        ingress.drain()
+        assertTrue(db.reminderSchedules().schedulingPage().isEmpty())
+        assertEquals(DurableIngressStatus.QUEUED, db.ingress().find(id.toString())?.status)
+        channel.close()
+        barrier.beginRecovery()
+        db.close()
+        open()
+        repeat(2) { pipeline.drainUi(25) }
+        val row = db.reminderSchedules().schedulingPage().single()
+        assertEquals(id.toString(), row.reminderId)
+        assertEquals(wall.plusSeconds(600).toEpochMilli(), row.scheduledAt)
+        assertEquals(DurableIngressStatus.CONSUMED, db.ingress().find(id.toString())?.status)
+    }
+
     private fun verifyFourThirtyConversation(transcript: String, needsTimeRepair: Boolean = false) = runBlocking {
         zone = ZoneId.systemDefault()
         val day = java.time.LocalDate.of(2026, 11, 7)
@@ -343,7 +372,7 @@ class OrionReminderDeliveryPipelineTest {
         val ingress = OrionVoiceIngress(db, encryption, clock, barrier, { CoreReadiness.DEGRADED_SAFE }, { true },
             { 60 }, { 0 }, { error("Unexpected task") }, conversationScope = this,
             answerQuestion = { _, _, _ -> cortexCalls++; "Sim, tem uma reunião quatro e meia." },
-            transcriptPreview = ui.preview, foregroundReminder = pipeline.automaticReminder::submit)
+            transcriptPreview = ui.preview, scheduleDialogueReminder = pipeline.automaticReminder::submitFromVoice)
         var answeredTurns = 0
         suspend fun say(text: String): String {
             // Falar owns the active session and opens a fresh one only when the user needs to answer.
@@ -420,7 +449,7 @@ class OrionReminderDeliveryPipelineTest {
         val preview = OrionVoiceTranscriptPreview().apply { watch(session, MutableStateFlow(null), MutableStateFlow(null)) }
         val ingress = OrionVoiceIngress(db, encryption, clock, barrier, { CoreReadiness.DEGRADED_SAFE }, { true },
             { 60 }, { 0 }, { error("A meeting is not a task") }, transcriptPreview = preview,
-            foregroundReminder = pipeline.automaticReminder::submit)
+            scheduleDialogueReminder = pipeline.automaticReminder::submitFromVoice)
         fun send(statement: String): String? {
             val request = VoiceUtteranceRequest(IpcSchemaVersion(1), UUID.randomUUID(), session,
                 statement, true, "pt-BR", wall, OrionVoiceSource.PUSH_TO_TALK, 0, UUID.randomUUID())

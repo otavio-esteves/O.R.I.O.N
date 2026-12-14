@@ -629,6 +629,7 @@ class MainActivity : ComponentActivity() {
         notificationChannel.onWindowFocus(hasWindowFocus())
         notificationRevision++
         runtime?.refreshNotificationHealth()
+        if (hasWindowFocus()) runtime?.nudgeUiMaintenance()
     }
 
     override fun onUserInteraction() {

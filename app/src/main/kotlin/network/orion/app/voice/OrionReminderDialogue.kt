@@ -31,6 +31,9 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
 
     @Synchronized fun fork() = OrionReminderDialogue(time).also { it.pending = pending }
 
+    /** A fork is private to the admission that parsed the current utterance. */
+    @Synchronized fun accept(fork: OrionReminderDialogue) { pending = fork.pending }
+
     @Synchronized fun clear() { pending = null }
 
     fun interpret(text: String, now: Instant, zone: ZoneId) = interpret(text, now, zone, spoken = false)
