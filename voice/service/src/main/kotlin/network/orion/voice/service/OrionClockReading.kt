@@ -13,6 +13,7 @@ internal class OrionUncertainClock : OrionUncertainSpeech()
 private val thenOpening = Regex("""^ent[ãa]o\b""", RegexOption.IGNORE_CASE)
 private val negative = Regex("""\bn[ãa]o\b""", RegexOption.IGNORE_CASE)
 private val appointment = Regex("""\b(?:reuni[ãa]o|consulta|compromisso)\b""", RegexOption.IGNORE_CASE)
+private val reminder = Regex("""\b(?:lembrete|me lembra[r]?|me lembre|lembre-me)\b""", RegexOption.IGNORE_CASE)
 
 /**
  * In short PT-BR turns the decoder can hear "não" as "então" or lose question intonation.
@@ -22,7 +23,8 @@ private val appointment = Regex("""\b(?:reuni[ãa]o|consulta|compromisso)\b""", 
 internal fun rereadShortStatement(original: String?, samples: FloatArray, decode: (FloatArray) -> String?): String? {
     if (original == null || '?' in original || negative.containsMatchIn(original)) return null
     val then = thenOpening.containsMatchIn(original)
-    if (!then && (!appointment.containsMatchIn(original) || numericHalfHour.containsMatchIn(original))) return null
+    if (!then && !reminder.containsMatchIn(original) &&
+        (!appointment.containsMatchIn(original) || numericHalfHour.containsMatchIn(original))) return null
     fun clause(text: String) = text.trimEnd('.', '!', '?').replace(", ", " ").lowercase(Locale.ROOT)
     val words = clause(original)
     val negated = if (then) words.replaceFirst(thenOpening, "não") else "não $words"
