@@ -39,7 +39,11 @@ private val personalTask = Regex(
         """pagar|ligar|revisar|estudar|responder|resolver|renovar|marcar|conferir|terminar|agendar|fazer)(?: +[^.!?]+))[.!]?""",
     RegexOption.IGNORE_CASE,
 )
-private val taskUncertainty = Regex("""\b(?:se|talvez|n[ãa]o|poderia|precisaria)\b|[“”«»":;]""", RegexOption.IGNORE_CASE)
+private val taskUncertainty = Regex(
+    """\b(?:se|talvez|n[ãa]o|poderia|precisaria|desde que|contanto que|a menos que|na hip[óo]tese de)\b|""" +
+        """(?<!\bo )(?<!\bum )(?<!\besse )(?<!\beste )(?<!\baquele )\bcaso(?= +\p{L})|[“”«»":;]""",
+    RegexOption.IGNORE_CASE,
+)
 private val memoryRequest = Regex(
     """(?:(?:guard[ea]|guardar|registr[ea]|registrar|anot[ea]|anotar|memorize|memorizar) (?:na mem[óo]ria )?|(?:lembr[ae]|lembrar)(?:-se)? (?:de )?|quero que voc[êe] se lembre (?:de )?)que (.+)""",
     RegexOption.IGNORE_CASE,

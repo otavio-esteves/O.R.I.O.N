@@ -71,7 +71,7 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
                 }
             }
             is Pending.Details -> if (zone == previous.zone && now >= previous.heardAt) {
-                val result = OrionSpokenReminder.answer(previous.prompt, literalReply, now, zone)
+                val result = OrionSpokenReminder.answer(previous.prompt, literalReply, now, zone, spoken)
                 if (result != null) return keepRequest(result, now, zone, previous.askedAt)
             }
             is Pending.Time -> if (zone == previous.question.zone && (!previous.offerAfterAnswer || spoken)) {
@@ -100,12 +100,13 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
             null -> Unit
         }
         if (request != null) {
-            val requested = OrionSpokenReminder.parse(request) ?: OrionSpokenReminder.directRequest(request, now, zone)
+            val requested = OrionSpokenReminder.parse(request) ?: OrionSpokenReminder.directRequest(request, now, zone, spoken)
             requested?.let { return keepRequest(it, now, zone, time.markNow()) }
         }
         if (spoken) verifyUncertainMeeting(phrase, arielAddress.find(text.trim()), now, zone)?.let { return it }
         val personal = personalAppointment.containsMatchIn(phrase)
-        return when (val result = OrionAmbientCommitment.interpretForReview(phrase, now, zone, spoken = spoken)) {
+        return when (val result = OrionAmbientCommitment.interpretForReview(phrase, now, zone, spoken = spoken,
+            clarifyPersonalAppointment = personal)) {
             is OrionCommitmentInterpretation.Ready -> appointmentReminder(result.commitment, now, personal)
             is OrionCommitmentInterpretation.NeedsTime -> {
                 pending = Pending.Time(result, time.markNow(), personalAppointment = personal)
@@ -162,7 +163,7 @@ internal class OrionReminderDialogue(private val time: TimeSource = TimeSource.M
                 val header = requestWithUncertainWord.matchAt(phrase, 0) ?: return null
                 val suggested = "Crie um lembrete" + phrase.substring(header.value.length)
                 OrionSpokenReminder.parse(suggested)?.fixRelativeTime(now, zone)
-                    ?: OrionSpokenReminder.directRequest(suggested, now, zone) ?: return null
+                    ?: OrionSpokenReminder.directRequest(suggested, now, zone, spoken = true) ?: return null
             }
         }
         val question = when (candidate) {

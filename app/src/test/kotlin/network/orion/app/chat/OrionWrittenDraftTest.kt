@@ -29,6 +29,7 @@ class OrionWrittenDraftTest {
     @Test fun capturesPersonalObligationsAndSpokenTimerDurations() {
         assertEquals("comprar filtro de café", (parse("Orion, preciso comprar filtro de café.") as OrionWrittenDraft.Task).title)
         assertEquals("revisar o contrato", (parse("Tenho que revisar o contrato") as OrionWrittenDraft.Task).title)
+        assertEquals("revisar o caso da Ana", (parse("Preciso revisar o caso da Ana.") as OrionWrittenDraft.Task).title)
         assertEquals("buscar a Ana", (parse("Criar tarefa: buscar a Ana") as OrionWrittenDraft.Task).title)
         val timer = parse("Coloque um timer de cinco minutos para o café.") as OrionWrittenDraft.Timer
         assertEquals(300L, timer.seconds)
@@ -37,6 +38,8 @@ class OrionWrittenDraftTest {
         assertEquals(1500L, (parse("Faça um timer de vinte e cinco minutos") as OrionWrittenDraft.Timer).seconds)
         for (text in listOf("Será que preciso comprar café?", "Se chover, preciso comprar um guarda-chuva.",
             "Ela precisa comprar café.", "Preciso comprar café se acabar.", "Preciso comprar o que ela disse: café.",
+            "Preciso comprar pão caso a padaria esteja aberta.", "Preciso comprar pão desde que a padaria esteja aberta.",
+            "Tenho que revisar o contrato a menos que ele chegue assinado.",
             "Não inicie um timer de cinco minutos.", "Timer de cinco ou dez minutos", "Timer de meia hora?")) {
             assertNull(text, parse(text))
         }
@@ -50,6 +53,18 @@ class OrionWrittenDraftTest {
         assertEquals(Instant.parse("2026-11-29T12:00:00Z"), notice.requested?.civilTime?.toInstant())
         assertNull((turn("Tem uma consulta amanhã às dez.") as? OrionWrittenDraft.Reminder)?.requested)
         assertNull((turn("Minha consulta com a Ana amanhã às dez.") as? OrionWrittenDraft.Reminder)?.requested)
+    }
+
+    @Test fun aPersonalConsultationAsksForThePeriodOfAnAmbiguousTime() {
+        val dialogue = OrionReminderDialogue()
+        fun turn(text: String) = parseWrittenDraft(text, captured, saoPaulo, dialogue)
+        for (phrase in listOf("Tenho consulta amanhã às duas.", "Tenho consulta amanhã.")) {
+            val question = turn(phrase) as OrionWrittenDraft.AskTime
+            val period = if ("às duas" in phrase) question else turn("Às duas.") as OrionWrittenDraft.AskTime
+            assertTrue(period.question.contains("02:00") && period.question.contains("14:00"))
+            val notice = turn("Da tarde.") as OrionWrittenDraft.Reminder
+            assertEquals(Instant.parse("2026-11-29T16:00:00Z"), notice.requested?.civilTime?.toInstant())
+        }
     }
 
     @Test fun colloquialMeetingSchedulesInChatAndAsksForThePeriodOnlyWhenTheDateAllowsBoth() {

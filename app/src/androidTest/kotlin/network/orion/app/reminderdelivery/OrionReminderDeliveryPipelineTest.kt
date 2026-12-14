@@ -296,7 +296,7 @@ class OrionReminderDeliveryPipelineTest {
                 ui.emit(turn, OrionVoiceSessionState.SUCCEEDED, reply)
                 return request
             }
-            say("Orion, coloque um embrete para ligar para Enbridge hoje às onze.")
+            say("Orion, coloque um embrete para ligar para Enbridge hoje às onze da manhã.")
             assertTrue(checkNotNull(ui.completedReply).endsWith('?'))
             assertTrue(db.reminderSchedules().schedulingPage().isEmpty())
             assertEquals(2, ui.voice.turns.size)
