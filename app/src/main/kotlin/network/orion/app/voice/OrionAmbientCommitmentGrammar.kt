@@ -99,6 +99,7 @@ internal object OrionCommitmentGrammar {
         var time: LocalTime? = null
         var colloquialClock = false
         var needsPeriod = false
+        var reminderNeedsPeriod = false
         var malformedClock = false
 
         fun readClock(at: MatchResult, source: Source, allowBare: Boolean = false): Boolean {
@@ -107,6 +108,7 @@ internal object OrionCommitmentGrammar {
             time = parsed
             colloquialClock = colloquial
             needsPeriod = colloquial && at.groups[9] == null && parsed.hour in 1..11
+            reminderNeedsPeriod = source == Source.INTERACTIVE && reminderNeedsPeriod(at, parsed, spoken)
             return true
         }
     }
@@ -118,6 +120,7 @@ internal object OrionCommitmentGrammar {
         source: Source,
         workEndsAt: LocalTime? = null,
         spoken: Boolean = false,
+        clarifyPersonalAppointment: Boolean = false,
     ): OrionCommitmentInterpretation {
         val (clean, minutes) = if (source == Source.INTERACTIVE) {
             splitLead(interactivePhrase(text) ?: return Unrecognized)
@@ -164,6 +167,12 @@ internal object OrionCommitmentGrammar {
             else resolveDate(schedule.day, capturedAt.atZone(zone).toLocalDate())
         val title = subject.title + topic + schedule.participant?.let { " com $it" }.orEmpty()
         val time = schedule.time ?: workEndsAt?.takeIf { schedule.afterWork }
+        val clarifyPeriod = clarifyPersonalAppointment && schedule.participant == null &&
+            (subject.kind == Kind.CONSULTATION || subject.kind == Kind.APPOINTMENT)
+        if (time != null && clarifyPeriod && schedule.reminderNeedsPeriod) {
+            return NeedsTime(reminderPeriodQuestion(time), subject.kind, title, date, zone, capturedAt,
+                subject.explicitRequest, false, null, time, heardClock = true, clarifyPeriod = true)
+        }
         if (time != null && personalMeeting && schedule.colloquialClock) {
             return colloquialMeeting(time, schedule.needsPeriod, date, capturedAt, zone, checkNotNull(leadMinutes))
         }
@@ -178,7 +187,7 @@ internal object OrionCommitmentGrammar {
             else -> "A que horas você quer receber esse lembrete?"
         }
         return NeedsTime(question, subject.kind, title, date, zone, capturedAt, subject.explicitRequest, schedule.afterWork, leadMinutes,
-            heardClock = schedule.malformedClock)
+            heardClock = schedule.malformedClock, clarifyPeriod = clarifyPeriod)
     }
 
     private fun colloquialMeeting(time: LocalTime, needsPeriod: Boolean, date: LocalDate?, capturedAt: Instant,
@@ -327,7 +336,14 @@ internal object OrionCommitmentGrammar {
         return colloquialMeeting(time, clock.groups[9] == null && time.hour in 1..11, date, now, zone, lead)
     }
 
-    fun parseAnswer(answer: String, afterWork: Boolean): LocalTime? {
+    class ClockAnswer(val time: LocalTime, val needsPeriod: Boolean)
+
+    fun reminderPeriodQuestion(morning: LocalTime): String =
+        "Você quis dizer ${CLOCK_DISPLAY.format(morning)} ou ${CLOCK_DISPLAY.format(morning.plusHours(12))}?"
+
+    fun parseAnswer(answer: String, afterWork: Boolean): LocalTime? = readClockAnswer(answer, afterWork)?.time
+
+    fun readClockAnswer(answer: String, afterWork: Boolean = false, spoken: Boolean = false): ClockAnswer? {
         val phrase = clean(answer) ?: return null
         val time = if (afterWork) phrase.replaceFirst(departure, "") else phrase
         val parts = time.split(correction, limit = 3)
@@ -340,7 +356,8 @@ internal object OrionCommitmentGrammar {
                 "$prefix$hour:$minute$period"
             }
             val at = clockToken.matchEntire(normalized) ?: return null
-            parseClock(at, strict = false, standalone = true) ?: return null
+            val parsed = parseClock(at, strict = false, standalone = true) ?: return null
+            ClockAnswer(parsed, reminderNeedsPeriod(at, parsed, spoken))
         }.last()
     }
 
@@ -429,6 +446,9 @@ internal object OrionCommitmentGrammar {
         val clock = if (prep.isEmpty()) match.value else match.value.substringAfter(' ')
         return afterColon.isNotEmpty() || digit.isNotEmpty() && clock.startsWith("${digit}h", ignoreCase = true)
     }
+
+    private fun reminderNeedsPeriod(match: MatchResult, time: LocalTime, spoken: Boolean): Boolean =
+        time.hour in 1..11 && match.groups[9] == null && (!isDigitalClock(match) || spoken && isColloquialClock(match, true))
 
     private fun parseClock(match: MatchResult, strict: Boolean, standalone: Boolean): LocalTime? {
         val (prep, noon, digit, afterH, afterColon, word, unit, extra, period) = match.destructured

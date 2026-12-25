@@ -60,7 +60,8 @@ class OrionOwnedTaskStore(private val database: OrionDatabase, encryption: Orion
         val expected = NormalizedActionRequest(owner.actionId, descriptor.name, task.canonicalNormalizedArguments,
             task.normalizedTarget, descriptor.authorizationLevel, descriptor.argumentSchemaVersion, descriptor.sideEffectClass,
             descriptor.recoveryStrategy, descriptor.idempotencyMode, stored.request.policyVersion)
-        if (stored.request != expected || !stored.requiresConfirmation || row.idempotencyScope != "task.create" ||
+        val requiresConfirmation = stored.request.policyVersion != OrionCreateTaskDescriptor.DIALOGUE_POLICY_VERSION
+        if (stored.request != expected || stored.requiresConfirmation != requiresConfirmation || row.idempotencyScope != "task.create" ||
             row.idempotencyKey != task.idempotencyKey.toString()) return OwnedTaskWriteResult.PAYLOAD_MISMATCH
         val confirmation = stored.confirmation ?: return OwnedTaskWriteResult.NOT_OWNED
         if (ActionConfirmationBinding(clock).validate(stored.request, confirmation) != ConfirmationBindingResult.VALID_BINDING)

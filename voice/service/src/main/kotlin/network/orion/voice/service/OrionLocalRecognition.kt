@@ -18,7 +18,7 @@ private val ambiguousAddress = Regex(
 private const val reminderSound = """(embridge|enbridge|tem bridge|embrete)"""
 private val isolatedReminder = Regex("""^$reminderSound[,.!?…]*$""", RegexOption.IGNORE_CASE)
 private val requestedReminder = Regex(
-    """^(?:crie|cria|criar|adicione|adiciona|programe|quero) (?:um |o )?$reminderSound\b""",
+    """^(?:[oó]rion[,.!]? +)?(?:crie|cria|criar|coloque|colocar?|adicion[ea]r?|program[ea]r?|quero(?: criar)?) +(?:(?:um|o) +)?$reminderSound\b""",
     RegexOption.IGNORE_CASE,
 )
 
@@ -38,6 +38,7 @@ internal fun rescoreInteractiveWord(ordinary: String?, contextual: (OrionRecogni
     }
     val corrected = ordinary.replaceRange(word.range, spelling)
     val candidate = contextual(target) ?: return ordinary
+    if (target == OrionRecognitionWord.REMINDER && ('?' in ordinary) != ('?' in candidate)) return ordinary
     return if (speechWords(corrected) == speechWords(candidate)) corrected else ordinary
 }
 

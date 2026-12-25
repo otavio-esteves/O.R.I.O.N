@@ -57,17 +57,21 @@ internal class OrionCreateTaskActionStore(
 
     fun prepare(admission: OrionCreateTaskAdmission): OrionTaskActionResult = admittedTransaction {
         val version = policyVersion(admission)
+        val direct = version == OrionCreateTaskDescriptor.DIALOGUE_POLICY_VERSION
         val task = admission.task
         val incoming = normalized(UUID.randomUUID(), task, version)
         val registration = actions.register(incoming, idempotency, task.idempotencyKey.toString(),
-            task.correlationId, Sensitivity.SENSITIVE, true)
+            task.correlationId, Sensitivity.SENSITIVE, !direct)
         if (registration.outcome != ActionStoreOutcome.REGISTERED && registration.outcome != ActionStoreOutcome.DEDUP)
             abort(failure(registration.outcome))
         val id = checkNotNull(registration.actionId)
         var stored = read(id)
         requireExact(stored, task, version)
         if (stored.status == ActionStatus.PENDING) {
-            val waiting = actions.requireConfirmation(id, stored.version)
+            val waiting = if (direct) {
+                val receipt = ActionConfirmationBinding(clock).recordConfirmation(stored.request, clock.wallNow().plusSeconds(30))
+                actions.confirm(id, stored.version, receipt, version)
+            } else actions.requireConfirmation(id, stored.version)
             if (waiting.outcome != ActionStoreOutcome.APPLIED) abort(failure(waiting.outcome))
             stored = read(id)
         }
@@ -114,6 +118,7 @@ internal class OrionCreateTaskActionStore(
 
     private fun policyVersion(admission: OrionCreateTaskAdmission): String = when (val decision = admission.evaluate()) {
         is CreateTaskPolicyDecision.NeedsConfirmation -> decision.policyVersion
+        CreateTaskPolicyDecision.DialogueAuthorized -> OrionCreateTaskDescriptor.DIALOGUE_POLICY_VERSION
         is CreateTaskPolicyDecision.Unavailable -> abort(OrionTaskActionFailure.POLICY_UNAVAILABLE)
         is CreateTaskPolicyDecision.Denied -> abort(if (decision.reason == CreateTaskPolicyDenial.STARTUP_GATED)
             OrionTaskActionFailure.STARTUP_GATED else OrionTaskActionFailure.POLICY_DENIED)
@@ -121,7 +126,8 @@ internal class OrionCreateTaskActionStore(
 
     private fun requireExact(stored: StoredAction, task: ValidatedCreateTask, version: String) {
         if (stored.request.policyVersion != version) abort(OrionTaskActionFailure.POLICY_CHANGED)
-        if (!stored.requiresConfirmation || stored.request != normalized(stored.request.actionId, task, version))
+        val requiresConfirmation = version != OrionCreateTaskDescriptor.DIALOGUE_POLICY_VERSION
+        if (stored.requiresConfirmation != requiresConfirmation || stored.request != normalized(stored.request.actionId, task, version))
             abort(OrionTaskActionFailure.CONFIRMATION_MISMATCH)
         val row = database.actions().find(stored.request.actionId.toString()) ?: abort(OrionTaskActionFailure.NOT_FOUND)
         if (row.idempotencyScope != idempotency.scope || row.idempotencyKey != task.idempotencyKey.toString())

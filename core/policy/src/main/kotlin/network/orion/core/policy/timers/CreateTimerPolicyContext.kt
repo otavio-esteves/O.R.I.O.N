@@ -7,7 +7,7 @@ import java.util.UUID
 import network.orion.core.common.process.OrionProcessRole
 import network.orion.core.model.Capability
 
-enum class CreateTimerAdmissionOrigin { EXPLICIT_USER_REQUEST, UNTRUSTED_CONTENT, AUTOMATION, UNKNOWN }
+enum class CreateTimerAdmissionOrigin { EXPLICIT_USER_REQUEST, FOREGROUND_DIALOGUE, UNTRUSTED_CONTENT, AUTOMATION, UNKNOWN }
 
 /**
  * Immutable observation supplied by trusted MAIN code, never a UI/IPC/LLM DTO.

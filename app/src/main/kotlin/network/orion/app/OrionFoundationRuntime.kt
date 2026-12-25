@@ -11,6 +11,7 @@ import network.orion.data.memory.OrionMemoryIndexProgress
 import network.orion.app.scheduling.*
 import network.orion.app.reminderdelivery.AndroidOrionReminderSpeaker
 import network.orion.app.reminderdelivery.OrionReminderDeliveryPipeline
+import network.orion.app.reminderdelivery.OrionQualifiedAmbientGrant
 import network.orion.scheduler.alarms.*
 import network.orion.scheduler.workers.OrionMaintenanceScheduler
 import android.os.PowerManager
@@ -78,10 +79,26 @@ import network.orion.data.repository.readHomeAgenda
 import network.orion.data.repository.OrionPrivatePayloadStore
 import network.orion.voice.ipc.OrionVoiceAdmission
 import network.orion.voice.service.OrionAmbientListening
+import network.orion.app.chat.OrionWrittenDraft
+import network.orion.app.voice.OrionVoiceDialogueHandoff
+import network.orion.core.commands.tasks.CreateTask
+import network.orion.core.commands.timers.CreateTimer
+import network.orion.core.orchestrator.tasks.TaskOperationOutcome
+import network.orion.core.orchestrator.timers.TimerOperationOutcome
 
 /** MAIN-owned transactional Core and deterministic domains. UI receives selected Core ports only. */
-class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCoordinator {
+class OrionFoundationRuntime internal constructor(
+    context: Context,
+    qualifiedAmbientGrant: OrionQualifiedAmbientGrant? = null,
+) : RecoveryCoordinator {
     private val app = context.applicationContext
+    private val ambientGrant = qualifiedAmbientGrant?.let { qualified ->
+        object : OrionQualifiedAmbientGrant {
+            override fun currentRevision() = if (OrionAmbientListening.eligible(app)) qualified.currentRevision() else null
+            override fun attributedRevision(request: VoiceUtteranceRequest) =
+                if (OrionAmbientListening.eligible(app)) qualified.attributedRevision(request) else null
+        }
+    }
     private val clock = AndroidOrionClock(app.contentResolver)
     private val resourceObserver = OrionAndroidResourceProfileObserver(app)
     @Volatile internal var voiceIngress: network.orion.app.voice.OrionVoiceIngress? = null
@@ -407,6 +424,8 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
             throw interrupted
         } catch (_: Exception) {
             refreshVoiceHealth(failure = true)
+        } finally {
+            reminderDelivery?.flushAuthorized()
         }
     }
 
@@ -442,6 +461,44 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
 
     internal fun scheduleForegroundReminder(commitment: network.orion.app.voice.OrionAmbientCommitment): String =
         reminderDelivery?.automaticReminder?.submit(commitment) ?: network.orion.app.reminderdelivery.OrionForegroundReminder.UNAVAILABLE
+
+    internal fun scheduleRequestedReminder(command: network.orion.core.commands.reminders.CreateReminder): String =
+        reminderDelivery?.automaticReminder?.submitRequested(command) ?: network.orion.app.reminderdelivery.OrionForegroundReminder.UNAVAILABLE
+
+    internal fun createFromDialogue(draft: OrionWrittenDraft.Creation, id: UUID): String =
+        admitDialogueCreation(draft, id, expiresAt = null).message
+
+    private fun admitDialogueCreation(draft: OrionWrittenDraft.Creation, id: UUID, expiresAt: Long?): OrionVoiceDialogueHandoff =
+        when (draft) {
+            is OrionWrittenDraft.Task -> {
+                val kernel = taskKernel
+                val result = kernel?.submitFromDialogue(CreateTask(id, draft.title, id, id), expiresAt)
+                val message = taskDialogueReply(draft.title, result)
+                if (kernel != null && expiresAt != null && result == TaskOperationOutcome.QUEUED)
+                    OrionVoiceDialogueHandoff(message) { taskDialogueReply(draft.title, kernel.finishDialogue(id)) }
+                else OrionVoiceDialogueHandoff(message)
+            }
+            is OrionWrittenDraft.Timer -> {
+                val kernel = timerKernel
+                val result = kernel?.submitFromDialogue(CreateTimer(id, draft.title, draft.seconds * 1000, id, id), expiresAt)
+                val message = timerDialogueReply(draft.title, result)
+                if (kernel != null && expiresAt != null && result == TimerOperationOutcome.QUEUED)
+                    OrionVoiceDialogueHandoff(message) { timerDialogueReply(draft.title, kernel.finishDialogue(id)) }
+                else OrionVoiceDialogueHandoff(message)
+            }
+        }
+
+    private fun taskDialogueReply(title: String, result: TaskOperationOutcome?): String = when (result) {
+        TaskOperationOutcome.APPLIED -> "Tarefa “$title” criada."
+        TaskOperationOutcome.QUEUED -> "Pedido recebido. A tarefa aguarda processamento."
+        else -> "Não consegui criar a tarefa."
+    }
+
+    private fun timerDialogueReply(title: String, result: TimerOperationOutcome?): String = when (result) {
+        TimerOperationOutcome.APPLIED -> "Timer “$title” iniciado."
+        TimerOperationOutcome.QUEUED -> "Pedido recebido. O timer aguarda processamento."
+        else -> "Não consegui iniciar o timer."
+    }
 
     internal fun noteForegroundInteraction() {
         lastForegroundInteraction = clock.wallNow()
@@ -607,7 +664,14 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
                         ?.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } },
                     db.tasks()::openVoiceTaskCount, kernel::prepareVoiceTask,
                     conversationScope = scope.takeIf { OrionS21CortexPreview.enabled }, answerQuestion = ::answerVoiceQuestion,
-                    transcriptPreview = voiceTranscriptPreview, foregroundReminder = ::scheduleForegroundReminder)
+                    transcriptPreview = voiceTranscriptPreview,
+                    scheduleDialogueReminder = { notice ->
+                        reminderDelivery?.automaticReminder?.submitFromVoice(notice)
+                            ?: OrionVoiceDialogueHandoff(network.orion.app.reminderdelivery.OrionForegroundReminder.UNAVAILABLE)
+                    },
+                    createDialogue = ::admitDialogueCreation,
+                    dialogueAvailable = { taskAdmissions.hasForegroundChannel() &&
+                        presenceEvidence() == OrionPolicyEvidence.SATISFIED })
                 reminderKernel = OrionReminderKernel(db, OrionFieldEncryption(keys), clock, taskStartupBarrier,
                     reminderAdmissions, { health.value.core.readiness }, { taskStorageReady })
                 timerKernel = OrionTimerKernel(db, OrionFieldEncryption(keys), clock, taskStartupBarrier,
@@ -626,6 +690,7 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
                     { health.value.core.readiness }, { taskStorageReady }, OrionProcessRole.MAIN,
                     { presenceEvidence() == OrionPolicyEvidence.SATISFIED }, reminderPoster,
                     speaker = AndroidOrionReminderSpeaker(app),
+                    qualifiedAmbientGrant = ambientGrant,
                     onAuthorized = { id -> launchCoreMaintenance { reconcileAuthorizedReminder(id) } })
                 reminderDelivery = delivery
                 val scheduler = OrionSchedulingCoordinator(db, OrionFieldEncryption(keys), clock, taskStartupBarrier,
@@ -716,8 +781,6 @@ class OrionFoundationRuntime internal constructor(context: Context) : RecoveryCo
                 })
             // Serialized outside the barrier's publication callback.
             drainVoiceIngress()
-            // Recovery's bounded UI drain ran under the admission monitor; hand off committed consent only after release.
-            reminderDelivery?.flushAuthorized()
             val event = readyLogEvent(health.value.core.readiness)
             logger.record(correlation, OrionLogComponent.RECOVERY, event,
                 if (event == OrionLogEvent.CORE_DEGRADED) OrionLogSeverity.WARN else OrionLogSeverity.INFO)

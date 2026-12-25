@@ -10,6 +10,7 @@ import network.orion.core.skills.metadata.SkillDescriptor
 
 /** Static timer.create schema-v1 metadata. This declaration activates no capability or Skill. */
 object OrionCreateTimerDescriptor {
+    const val DIALOGUE_POLICY_VERSION = "orion_timer_create_dialogue_v1"
     val WRITE_CAPABILITY = Capability("orion_timers_write")
 
     val value = SkillDescriptor(

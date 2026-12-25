@@ -5,6 +5,9 @@ import java.util.UUID
 import network.orion.core.actions.ActionConfirmationBinding
 import network.orion.core.actions.IdempotencyKeyPolicy
 import network.orion.core.actions.NormalizedActionRequest
+import network.orion.core.commands.reminders.CreateReminder
+import network.orion.core.commands.reminders.CreateReminderPreparation
+import network.orion.core.commands.reminders.OrionCreateReminderPreparer
 import network.orion.core.ingress.StartupBarrier
 import network.orion.core.model.Sensitivity
 import network.orion.core.security.OrionFieldEncryption
@@ -48,6 +51,8 @@ internal class OrionAmbientReminderPreparation(
         }
         if (database.events().count() >= 9_998) return null
         val id = UUID.randomUUID()
+        val reminder = (OrionCreateReminderPreparer.prepare(CreateReminder(id, commitment.inferredTitle, commitment.noticeAt,
+            commitment.zone, key, correlationId)) as? CreateReminderPreparation.Ready)?.reminder ?: return null
         val request = normalized(id, commitment, authorizationRevision)
         val registered = actions.register(request, idempotency, key.toString(), correlationId, Sensitivity.SENSITIVE,
             requiresConfirmation = false)
@@ -55,11 +60,11 @@ internal class OrionAmbientReminderPreparation(
         // The exact binding is issued by policy. The user has not confirmed the observation as a fact.
         val receipt = binding.recordConfirmation(request, commitment.startsAt)
         check(actions.confirm(id, 0, receipt, request.policyVersion).outcome == ActionStoreOutcome.APPLIED)
-        val title = commitment.inferredTitle.toByteArray()
+        val content = reminder.canonicalNormalizedArguments.toByteArray()
         try {
-            check(reminders.create(id, title, Sensitivity.SENSITIVE, commitment.noticeAt, commitment.zone, correlationId) is ReminderWriteResult.Stored)
+            check(reminders.create(id, content, Sensitivity.SENSITIVE, reminder.scheduledAt, reminder.zoneId, correlationId) is ReminderWriteResult.Stored)
         } finally {
-            title.fill(0)
+            content.fill(0)
         }
         check(database.reminderSchedules().bindAmbientDelivery(id.toString(), id.toString(), now.toEpochMilli()) == ActionMutation.APPLIED)
         return id

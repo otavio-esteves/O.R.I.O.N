@@ -205,7 +205,7 @@ class OrionChatScreenTest {
         })
         scroll("bateria"); compose.onNode(hasText("bateria", substring = false) and !hasSetTextAction()).assertIsDisplayed()
     }
-    @Test fun actualChatFastPathsAndDurableExactConfirmationWorkWithoutCortex() {
+    @Test fun actualChatFastPathsCreateTasksDirectlyAndSurviveRecreationWithoutCortex() {
         compose.waitUntil(30_000) { runtime.taskStartupBarrier.isOpen() && compose.activity.hasWindowFocus() }
         compose.openOrionDestination("Chat")
         compose.waitForIdle()
@@ -213,12 +213,11 @@ class OrionChatScreenTest {
         send("bateria")
         scroll("Cortex: Sob demanda")
         send("criar tarefa: $title")
-        val before = runBlocking(Dispatchers.IO) { runtime.taskKernel!!.query.get(GetTasks()).items }
-        assertFalse(before.any { it.title == title })
-        scroll("Confirmar criação"); compose.onNodeWithText("Confirmar criação").performClick()
+        scroll("Tarefa “$title” criada.")
         compose.waitUntil(15_000) {
             runBlocking(Dispatchers.IO) { runtime.taskKernel!!.query.get(GetTasks()).items.any { it.title == title } }
         }
+        assertFalse(runBlocking(Dispatchers.IO) { runtime.taskKernel!!.pending().any { it.display.title == title } })
         compose.activityRule.scenario.recreate()
         compose.waitUntil(15_000) { runtime.taskStartupBarrier.isOpen() && compose.onAllNodesWithTag("orion_chat").fetchSemanticsNodes().size == 1 }
         send("minhas tarefas")

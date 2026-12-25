@@ -24,6 +24,7 @@ internal sealed interface OrionCommitmentInterpretation {
         private val leadMinutes: Int?,
         private val morningChoice: LocalTime? = null,
         val heardClock: Boolean = false,
+        private val clarifyPeriod: Boolean = false,
     ) : OrionCommitmentInterpretation {
         fun resolve(answer: String, answeredAt: Instant): OrionAmbientCommitment? =
             (interpretAnswer(answer, answeredAt) as? Ready)?.commitment
@@ -43,9 +44,17 @@ internal sealed interface OrionCommitmentInterpretation {
             val time = if (morningChoice != null) {
                 OrionCommitmentGrammar.choosePeriod(phrase, morningChoice, spoken)
                     ?: return if (OrionCommitmentGrammar.parseAnswer(phrase, afterWork) == morningChoice) this else Unrecognized
-            } else OrionCommitmentGrammar.parseAnswer(phrase, afterWork) ?: return Unrecognized
+            } else {
+                val reading = OrionCommitmentGrammar.readClockAnswer(phrase, afterWork, spoken) ?: return Unrecognized
+                if (clarifyPeriod && reading.needsPeriod) return NeedsTime(
+                    OrionCommitmentGrammar.reminderPeriodQuestion(reading.time), kind, title, date, zone,
+                    capturedAt, explicitRequest, afterWork, minutes, reading.time, heardClock = true, clarifyPeriod = true,
+                )
+                reading.time
+            }
             if (date != null && zone.rules.getValidOffsets(date.atTime(time)).size != 1) {
-                return NeedsTime(CLOCK_CHANGE_QUESTION, kind, title, date, zone, capturedAt, explicitRequest, afterWork, minutes, heardClock = true)
+                return NeedsTime(CLOCK_CHANGE_QUESTION, kind, title, date, zone, capturedAt, explicitRequest, afterWork, minutes,
+                    heardClock = true, clarifyPeriod = clarifyPeriod)
             }
             return OrionAmbientCommitment.at(kind, title, date, time, zone, answeredAt, explicitRequest, minutes)
                 ?.let(::Ready) ?: Unrecognized
@@ -119,8 +128,10 @@ internal data class OrionAmbientCommitment(
                 as? OrionCommitmentInterpretation.Ready)?.commitment
 
         /** workEndsAt, when supplied, must apply to the civil date of this request. */
-        fun interpretForReview(text: String, capturedAt: Instant, zone: ZoneId, workEndsAt: LocalTime? = null, spoken: Boolean = false) =
-            OrionCommitmentGrammar.interpret(text, capturedAt, zone, OrionCommitmentGrammar.Source.INTERACTIVE, workEndsAt, spoken)
+        fun interpretForReview(text: String, capturedAt: Instant, zone: ZoneId, workEndsAt: LocalTime? = null,
+            spoken: Boolean = false, clarifyPersonalAppointment: Boolean = false) =
+            OrionCommitmentGrammar.interpret(text, capturedAt, zone, OrionCommitmentGrammar.Source.INTERACTIVE,
+                workEndsAt, spoken, clarifyPersonalAppointment)
 
         internal fun at(kind: Kind, title: String, date: LocalDate?, time: LocalTime, zone: ZoneId, now: Instant,
             explicitRequest: Boolean, interactiveLeadMinutes: Int? = null): OrionAmbientCommitment? {

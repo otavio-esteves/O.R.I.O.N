@@ -36,3 +36,10 @@ object OrionMeetingReminderDescriptor {
     const val POLICY_VERSION = "reminder.meeting.speak.v1"
     val value = OrionSpokenReminderDescriptor.value.copy(name = NAME, confirmationPolicy = ConfirmationPolicy.POLICY_DEPENDENT)
 }
+
+/** A one-shot generic notification explicitly requested in a foreground dialogue. */
+object OrionRequestedReminderDescriptor {
+    const val NAME = "reminder.requested.deliver"
+    const val POLICY_VERSION = "reminder.requested.deliver.v1"
+    val value = OrionDeliverReminderDescriptor.value.copy(name = NAME, confirmationPolicy = ConfirmationPolicy.POLICY_DEPENDENT)
+}

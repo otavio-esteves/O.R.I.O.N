@@ -52,6 +52,13 @@ class OrionLocalRecognitionTest {
         }
         assertEquals("Crie um lembrete para pagar o aluguel.", rescoreInteractiveWord(
             "Crie um Embridge para pagar o aluguel.") { "Crie um lembrete para pagar o aluguel." })
+        val longer = "Orion, coloque um embrete para buscar a Ana amanhã às nove."
+        val corrected = "Orion, coloque um lembrete para buscar a Ana amanhã às nove."
+        assertEquals(corrected, rescoreInteractiveWord(longer) { corrected })
+        for (uncorroborated in listOf(corrected.replace("nove.", "nove?"), corrected.replace("nove", "dez"),
+                corrected.replace("Ana", "Maria"), corrected.replace("coloque", "não coloque"))) {
+            assertEquals(longer, rescoreInteractiveWord(longer) { uncorroborated })
+        }
         for (candidate in listOf(null, "Enbridge.", "Lembrete para amanhã.")) {
             assertEquals("Enbridge.", rescoreInteractiveWord("Enbridge.") { candidate })
         }

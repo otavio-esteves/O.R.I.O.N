@@ -156,16 +156,29 @@ internal class OrionTimerAdmissionOwner(
     /** Recovery revokes every previously sampled UI admission, including lifecycle ABA. */
     @Synchronized fun invalidateAdmissions() { advanceUi() }
 
+    @Synchronized fun admitDialogue(timer: ValidatedCreateTimer): OrionCreateTimerAdmission? =
+        currentCreate(timer, CreateTimerAdmissionOrigin.FOREGROUND_DIALOGUE)
+
     @Synchronized fun replayCreate(origin: OrionVerifiedTimerIngress): OrionCreateTimerAdmission? {
-        val channel = current ?: return null
-        if (!channel.activeForReplay() || origin.wire.operation != "CREATE") return null
+        val authority = when (origin.wire.operation) {
+            "CREATE" -> CreateTimerAdmissionOrigin.EXPLICIT_USER_REQUEST
+            OrionTimerIngressWire.DIALOGUE_CREATE -> CreateTimerAdmissionOrigin.FOREGROUND_DIALOGUE
+            else -> return null
+        }
         val prepared = OrionCreateTimerPreparer.prepare(origin.wire.create()) as? CreateTimerPreparation.Ready ?: return null
-        val binding = CreateTimerPolicyInputBinding.from(prepared.timer)
-        val id = UUID.randomUUID(); val generation = uiGeneration
-        return OrionCreateTimerAdmission(prepared.timer, CreateTimerPolicyContextSource {
+        return currentCreate(prepared.timer, authority)
+    }
+
+    private fun currentCreate(timer: ValidatedCreateTimer, origin: CreateTimerAdmissionOrigin): OrionCreateTimerAdmission? {
+        val channel = current ?: return null
+        if (!channel.activeForReplay() || role != OrionProcessRole.MAIN) return null
+        val binding = CreateTimerPolicyInputBinding.from(timer)
+        val id = UUID.randomUUID()
+        val generation = uiGeneration
+        return OrionCreateTimerAdmission(timer, CreateTimerPolicyContextSource {
             synchronized(this@OrionTimerAdmissionOwner) {
                 if (current !== channel || !channel.activeForReplay() || generation != uiGeneration)
-                    CreateTimerPolicyContextRead.Unavailable else observe(id, binding)
+                    CreateTimerPolicyContextRead.Unavailable else observe(id, binding, origin)
             }
         })
     }
@@ -184,11 +197,12 @@ internal class OrionTimerAdmissionOwner(
         })
     }
 
-    private fun observe(id: UUID, binding: CreateTimerPolicyInputBinding): CreateTimerPolicyContextRead {
+    private fun observe(id: UUID, binding: CreateTimerPolicyInputBinding,
+        origin: CreateTimerAdmissionOrigin = CreateTimerAdmissionOrigin.EXPLICIT_USER_REQUEST): CreateTimerPolicyContextRead {
         val evidence = Evidence(barrier.isOpen(), writeCapability(), devicePresence())
         if (lastEvidence != evidence) { advance(); lastEvidence = evidence }
         return CreateTimerPolicyContextRead.Available(CreateTimerPolicyContext(
-            id, binding, revision, role, CreateTimerAdmissionOrigin.EXPLICIT_USER_REQUEST,
+            id, binding, revision, role, origin,
             if (evidence.barrierOpen) OrionPolicyEvidence.SATISFIED else OrionPolicyEvidence.NOT_SATISFIED,
             evidence.presence, mapOf(OrionCreateTimerDescriptor.WRITE_CAPABILITY to evidence.capability),
         ))

@@ -10,6 +10,7 @@ import network.orion.core.health.OrionIngressCapacity
 import network.orion.core.ingress.*
 import network.orion.core.model.Sensitivity
 import network.orion.core.orchestrator.tasks.*
+import network.orion.core.policy.tasks.CreateTaskPolicyDecision
 import network.orion.core.queries.tasks.*
 import network.orion.core.security.OrionFieldEncryption
 import network.orion.core.time.OrionClock
@@ -78,19 +79,50 @@ internal class OrionTaskKernel(private val db: OrionDatabase, encryption: OrionF
     }
     val ingress = DurableIngressCoordinator(queue, barrier, readiness, storageAvailable)
 
-    fun submit(wire: OrionTaskIngressWire, producerKey: UUID): TaskOperationOutcome {
+    fun submitFromDialogue(command: CreateTask, expiresAt: Long? = null): TaskOperationOutcome {
+        val prepared = OrionCreateTaskPreparer.prepare(command) as? CreateTaskPreparation.Ready
+            ?: return TaskOperationOutcome.REJECTED
+        val task = prepared.task
+        if (owner.admitDialogue(task)?.evaluate() != CreateTaskPolicyDecision.DialogueAuthorized)
+            return TaskOperationOutcome.UNAVAILABLE
+        val wire = OrionTaskIngressWire(OrionTaskIngressWire.DIALOGUE_CREATE, task.taskId,
+            task.idempotencyKey, task.correlationId, task.title)
+        return submit(wire, task.idempotencyKey, expiresAt)
+    }
+
+    fun submit(wire: OrionTaskIngressWire, producerKey: UUID): TaskOperationOutcome = submit(wire, producerKey, null)
+
+    private fun submit(wire: OrionTaskIngressWire, producerKey: UUID, expiresAt: Long?): TaskOperationOutcome {
+        check(expiresAt == null || db.inTransaction())
+        val direct = wire.operation == OrionTaskIngressWire.DIALOGUE_CREATE
+        val lifetime = if (expiresAt != null) expiresAt - clock.wallNow().toEpochMilli()
+            else if (direct) 30_000L else Duration.ofDays(1).toMillis()
+        if (lifetime <= 0) return TaskOperationOutcome.REJECTED
         val clear = wire.encode()
-        val id = UUID.randomUUID()
+        val id = if (direct) producerKey else UUID.randomUUID()
         val outcome = try { ingress.submit(DurableIngressRequest(id, OrionTaskIngressWire.SCOPE, producerKey,
             OrionTaskIngressWire.SOURCE, OrionTaskIngressWire.TYPE, 1, Sensitivity.SENSITIVE, false, null, clear,
-            Duration.ofDays(1).toMillis(), Duration.ofDays(90).toMillis(), correlationId = wire.trace)) }
+            lifetime,
+            Duration.ofDays(90).toMillis(), correlationId = wire.trace)) }
         finally { clear.fill(0) }
         if (outcome !in setOf(DurableIngressOutcome.QUEUED, DurableIngressOutcome.DEDUP))
-            return if (outcome == DurableIngressOutcome.IDEMPOTENCY_CONFLICT) TaskOperationOutcome.REJECTED else TaskOperationOutcome.UNAVAILABLE
+            return if (outcome in setOf(DurableIngressOutcome.IDEMPOTENCY_CONFLICT, DurableIngressOutcome.INGRESS_ID_CONFLICT))
+                TaskOperationOutcome.REJECTED else TaskOperationOutcome.UNAVAILABLE
+        if (expiresAt == null) ingress.drain(25)
+        return ingressOutcome(producerKey, wire.actionId != null || direct)
+    }
+
+    fun finishDialogue(producerKey: UUID): TaskOperationOutcome {
+        check(!db.inTransaction())
         ingress.drain(25)
+        return ingressOutcome(producerKey, appliedWhenConsumed = true)
+    }
+
+    private fun ingressOutcome(producerKey: UUID, appliedWhenConsumed: Boolean): TaskOperationOutcome {
         val row = db.ingress().findByKey(OrionTaskIngressWire.SCOPE, producerKey.toString()) ?: return TaskOperationOutcome.UNAVAILABLE
         return when (row.status) {
-            DurableIngressStatus.CONSUMED -> if (wire.actionId != null) TaskOperationOutcome.APPLIED else TaskOperationOutcome.QUEUED
+            DurableIngressStatus.CONSUMED -> if (appliedWhenConsumed)
+                TaskOperationOutcome.APPLIED else TaskOperationOutcome.QUEUED
             DurableIngressStatus.REJECTED, DurableIngressStatus.EXPIRED, DurableIngressStatus.FAILED -> TaskOperationOutcome.REJECTED
             else -> TaskOperationOutcome.QUEUED
         }
@@ -113,7 +145,14 @@ internal class OrionTaskKernel(private val db: OrionDatabase, encryption: OrionF
             if (actions.cancel(id, wire.actionVersion).outcome != ActionStoreOutcome.APPLIED) invalid()
             return
         }
-        if (wire.operation == "CREATE") {
+        if (wire.operation == OrionTaskIngressWire.DIALOGUE_CREATE) {
+            val admission = owner.replayCreate(origin) ?: unavailable()
+            when (val prepared = create.prepare(admission)) {
+                is OrionTaskActionResult.Ready -> executeBound(prepared.preview.actionId) { createRunner.execute(admission, prepared.preview) }
+                is OrionTaskActionResult.AlreadySucceeded -> if (!owned.matchesExisting(admission.task)) invalid()
+                else -> invalid()
+            }
+        } else if (wire.operation == "CREATE") {
             val admission = owner.replayCreate(origin) ?: unavailable()
             if (wire.actionId == null) {
                 val prepared = create.prepare(admission)

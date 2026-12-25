@@ -28,6 +28,7 @@ enum class CreateTimerPolicyUnavailable {
 sealed interface CreateTimerPolicyDecision {
     data class Denied(val reason: CreateTimerPolicyDenial) : CreateTimerPolicyDecision
     data class Unavailable(val reason: CreateTimerPolicyUnavailable) : CreateTimerPolicyDecision
+    data object DialogueAuthorized : CreateTimerPolicyDecision
     class NeedsConfirmation internal constructor(val policyVersion: String) : CreateTimerPolicyDecision {
         override fun toString(): String = "CreateTimerPolicyDecision.NeedsConfirmation(<redacted>)"
     }
@@ -40,8 +41,8 @@ sealed interface CreateTimerPolicyDecision {
  * rejected; two reads are not atomic and cannot detect ABA if the source reuses
  * its generation. Execution must still revalidate inside writer admission.
  *
- * v1 always requires a later confirmation bound to an actual ActionRequest,
- * including its actionId, normalized payload and policy version. This method does
+ * Ordinary requests use later confirmation. The trusted foreground dialogue may authorize creation directly,
+ * with the same exact ActionRequest binding at execution. This method does
  * not construct that request/receipt, grant permissions, activate capabilities,
  * open the barrier, persist, dispatch or execute. No confirmation preference is
  * implemented. Any relevant future rule/config change must use a new rules version.
@@ -64,7 +65,7 @@ class OrionCreateTimerPolicy(
             return denied(CreateTimerPolicyDenial.UNSUPPORTED_DESCRIPTOR)
 
         when (context.origin) {
-            CreateTimerAdmissionOrigin.EXPLICIT_USER_REQUEST -> Unit
+            CreateTimerAdmissionOrigin.EXPLICIT_USER_REQUEST, CreateTimerAdmissionOrigin.FOREGROUND_DIALOGUE -> Unit
             CreateTimerAdmissionOrigin.UNKNOWN -> return unavailable(CreateTimerPolicyUnavailable.ORIGIN_UNAVAILABLE)
             else -> return denied(CreateTimerPolicyDenial.ORIGIN_NOT_USER_REQUEST)
         }
@@ -87,7 +88,8 @@ class OrionCreateTimerPolicy(
         if (latest is Observation.Failed) return unavailable(latest.reason)
         if (!context.sameSnapshot((latest as Observation.Ready).context))
             return unavailable(CreateTimerPolicyUnavailable.CONTEXT_CHANGED)
-        return CreateTimerPolicyDecision.NeedsConfirmation(POLICY_VERSION)
+        return if (context.origin == CreateTimerAdmissionOrigin.FOREGROUND_DIALOGUE) CreateTimerPolicyDecision.DialogueAuthorized
+        else CreateTimerPolicyDecision.NeedsConfirmation(POLICY_VERSION)
     }
 
     private fun requirement(evidence: OrionPolicyEvidence, denial: CreateTimerPolicyDenial,

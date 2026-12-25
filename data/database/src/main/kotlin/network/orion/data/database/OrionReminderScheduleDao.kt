@@ -22,7 +22,7 @@ abstract class OrionReminderScheduleDao {
 
     @Query("""SELECT reminder.* FROM orion_reminders AS reminder
         INNER JOIN orion_action_requests AS owned_action ON owned_action.actionId = reminder.deliveryActionId
-        WHERE reminder.status = 'PENDING' AND owned_action.status = 'CONFIRMED' AND owned_action.skill IN ('reminder.deliver','reminder.speak','reminder.ambient.speak','reminder.workday.speak','reminder.meeting.speak')
+        WHERE reminder.status = 'PENDING' AND owned_action.status = 'CONFIRMED' AND owned_action.skill IN ('reminder.deliver','reminder.speak','reminder.ambient.speak','reminder.workday.speak','reminder.meeting.speak','reminder.requested.deliver')
         AND reminder.scheduledAt <= :now AND (:after IS NULL OR reminder.reminderId > :after)
         ORDER BY reminder.reminderId LIMIT :limit""")
     protected abstract fun confirmedDuePage(after: String?, now: Long, limit: Int): List<ReminderEntity>
@@ -223,7 +223,7 @@ abstract class OrionReminderScheduleDao {
         private val USER_DELIVERY_SKILLS = setOf(DELIVERY_SKILL, "reminder.speak")
         private const val MEETING_DELIVERY_SKILL = "reminder.meeting.speak"
         private const val WORKDAY_DELIVERY_SKILL = "reminder.workday.speak"
-        private val FOREGROUND_DELIVERY_SKILLS = setOf(WORKDAY_DELIVERY_SKILL, MEETING_DELIVERY_SKILL)
+        private val FOREGROUND_DELIVERY_SKILLS = setOf(WORKDAY_DELIVERY_SKILL, MEETING_DELIVERY_SKILL, "reminder.requested.deliver")
         private val POLICY_DELIVERY_SKILLS = FOREGROUND_DELIVERY_SKILLS + AMBIENT_DELIVERY_SKILL
         private val DELIVERY_SKILLS = USER_DELIVERY_SKILLS + POLICY_DELIVERY_SKILLS
     }

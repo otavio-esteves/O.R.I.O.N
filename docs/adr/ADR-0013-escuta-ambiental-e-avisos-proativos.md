@@ -95,9 +95,13 @@ Na prévia corrigida, o S21 reconheceu seis cenários em português e processou 
 
 ## Pendências para retomada
 
+O ingresso durável do Core admite lembretes de compromissos com atribuição qualificada à fala final. A fila protege os campos de horário, tipo de compromisso, fuso e revisão da autorização. O consumidor verifica a revisão novamente antes de gravar e o executor volta a verificá-la antes de entregar. A prévia usa sugestões de revisão até obter um verificador calibrado no S21 que trate a reprodução de voz.
+
+No emulador API 35, seis casos instrumentados com atribuição simulada verificaram a criação sem confirmação, a deduplicação, a entrega única depois de reabrir o banco e o bloqueio por falta de atribuição, captura antiga, negação ou revogação. A qualificação acústica depende de capturas físicas.
+
 - [ ] Implementar o cadastro da referência derivada e protegida, com revogação e sem reter o áudio original. Calibrar a comparação em português brasileiro com a voz do usuário, falas de terceiros e gravações reproduzidas.
 - [ ] Repetir no Galaxy S21 a validação de retomada com o novo APK de escuta contínua, incluindo pausa persistente. A sonda de dois minutos passou nesse aparelho.
-- [ ] Conectar a atribuição de voz ao ingresso do Core e à preparação do compromisso. A sonda atual reconhece o formato da fala de forma efêmera. O teste em SQLite exercita a preparação separadamente, com uma observação já atribuída.
+- [ ] Conectar o verificador de voz qualificado ao ingresso do Core. A preparação recebe a evidência vinculada à fala final e à autorização em vigor.
 - [ ] Validar o fluxo físico completo da observação ambiental atribuída à fala agendada, incluindo reinício entre os dois eventos, e integrar as sugestões ao Sentinel.
 - [ ] Executar a qualificação física de 24 horas do cenário completo antes da ativação no APK padrão. A execução deve cobrir tela apagada, Doze, concorrência de áudio, consumo, temperatura e perda de permissão.
 - [x] Corrigir o registro do receiver privado de telemetria para todas as APIs suportadas. O lint isolado de `:voice:service` passou no Docker. Os 353 testes JVM, os 25 testes instrumentados de lembretes e a comparação sintética passaram na validação inicial.

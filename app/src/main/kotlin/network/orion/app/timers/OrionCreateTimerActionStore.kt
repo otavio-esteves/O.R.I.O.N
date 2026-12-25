@@ -57,17 +57,21 @@ internal class OrionCreateTimerActionStore(
 
     fun prepare(admission: OrionCreateTimerAdmission): OrionTimerActionResult = admittedTransaction {
         val version = policyVersion(admission)
+        val direct = version == OrionCreateTimerDescriptor.DIALOGUE_POLICY_VERSION
         val timer = admission.timer
         val incoming = normalized(UUID.randomUUID(), timer, version)
         val registration = actions.register(incoming, idempotency, timer.idempotencyKey.toString(),
-            timer.correlationId, Sensitivity.SENSITIVE, true)
+            timer.correlationId, Sensitivity.SENSITIVE, !direct)
         if (registration.outcome != ActionStoreOutcome.REGISTERED && registration.outcome != ActionStoreOutcome.DEDUP)
             abort(failure(registration.outcome))
         val id = checkNotNull(registration.actionId)
         var stored = read(id)
         requireExact(stored, timer, version)
         if (stored.status == ActionStatus.PENDING) {
-            val waiting = actions.requireConfirmation(id, stored.version)
+            val waiting = if (direct) {
+                val receipt = ActionConfirmationBinding(clock).recordConfirmation(stored.request, clock.wallNow().plusSeconds(30))
+                actions.confirm(id, stored.version, receipt, version)
+            } else actions.requireConfirmation(id, stored.version)
             if (waiting.outcome != ActionStoreOutcome.APPLIED) abort(failure(waiting.outcome))
             stored = read(id)
         }
@@ -114,6 +118,7 @@ internal class OrionCreateTimerActionStore(
 
     private fun policyVersion(admission: OrionCreateTimerAdmission): String = when (val decision = admission.evaluate()) {
         is CreateTimerPolicyDecision.NeedsConfirmation -> decision.policyVersion
+        CreateTimerPolicyDecision.DialogueAuthorized -> OrionCreateTimerDescriptor.DIALOGUE_POLICY_VERSION
         is CreateTimerPolicyDecision.Unavailable -> abort(OrionTimerActionFailure.POLICY_UNAVAILABLE)
         is CreateTimerPolicyDecision.Denied -> abort(if (decision.reason == CreateTimerPolicyDenial.STARTUP_GATED)
             OrionTimerActionFailure.STARTUP_GATED else OrionTimerActionFailure.POLICY_DENIED)
@@ -121,7 +126,8 @@ internal class OrionCreateTimerActionStore(
 
     private fun requireExact(stored: StoredAction, timer: ValidatedCreateTimer, version: String) {
         if (stored.request.policyVersion != version) abort(OrionTimerActionFailure.POLICY_CHANGED)
-        if (!stored.requiresConfirmation || stored.request != normalized(stored.request.actionId, timer, version))
+        val requiresConfirmation = version != OrionCreateTimerDescriptor.DIALOGUE_POLICY_VERSION
+        if (stored.requiresConfirmation != requiresConfirmation || stored.request != normalized(stored.request.actionId, timer, version))
             abort(OrionTimerActionFailure.CONFIRMATION_MISMATCH)
         val row = database.actions().find(stored.request.actionId.toString()) ?: abort(OrionTimerActionFailure.NOT_FOUND)
         if (row.idempotencyScope != idempotency.scope || row.idempotencyKey != timer.idempotencyKey.toString())

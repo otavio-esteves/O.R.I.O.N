@@ -13,6 +13,8 @@ class OrionClockReadingTest {
         for ((first, other) in listOf(
             "Então, tem uma reunião, duas e meia." to "Não tem uma reunião duas e meia.",
             "Então crie uma tarefa para hoje." to "Não crie uma tarefa para hoje.",
+            "Crie um lembrete às 12h30." to "Não crie um lembrete às 12h30.",
+            "Me lembre de sair às nove." to "Me lembre de sair às nove?",
             statement to question,
         )) {
             val audio = mutableListOf<FloatArray>()
