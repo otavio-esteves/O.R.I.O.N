@@ -176,10 +176,12 @@ internal class OrionForegroundReminder(
             !notice.eligible(clock.wallNow()) || db.events().count() >= 9998) return@LocalIngressConsumer LocalIngressDisposition.REJECTED
         val id = notice.id
         val request = notice.normalized()
-        val receipt = binding.recordConfirmation(request, notice.expiresAt)
-        if (!receipt.confirmedAt.isBefore(notice.due)) return@LocalIngressConsumer LocalIngressDisposition.REJECTED
         val registered = actions.register(request, keys(notice), id.toString(), id, Sensitivity.SENSITIVE, requiresConfirmation = false)
         check(registered.outcome == ActionStoreOutcome.REGISTERED && registered.actionId == id)
+        // Registration samples the wall clock. A receipt taken earlier can predate the stored action.
+        val receipt = binding.recordConfirmation(request, notice.expiresAt)
+        // Roll back the registration if the deadline passed during the write.
+        check(receipt.confirmedAt.isBefore(notice.due))
         check(actions.confirm(id, 0, receipt, request.policyVersion).outcome == ActionStoreOutcome.APPLIED)
         val create = OrionCreateReminderPreparer.prepare(CreateReminder(id, notice.title, notice.due, notice.zone, id, id))
         check(create is CreateReminderPreparation.Ready)

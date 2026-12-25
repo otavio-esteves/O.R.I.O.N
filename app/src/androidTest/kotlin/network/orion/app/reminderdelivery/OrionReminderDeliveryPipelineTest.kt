@@ -84,6 +84,7 @@ class OrionReminderDeliveryPipelineTest {
     private val barrier = StartupBarrier()
     private var zone: ZoneId = ZoneOffset.UTC
     private var wall = Instant.parse("2026-11-07T10:00:00Z")
+    private var wallStepMillis = 0L
     private var monotonic = MonotonicInstant(BootSessionId(7), 100)
     private var permission = true
     private var present = true
@@ -106,7 +107,7 @@ class OrionReminderDeliveryPipelineTest {
     private var afterInvocation: (() -> Unit)? = null
     private var duringAvailability: (() -> Unit)? = null
     private val clock = object : OrionClock {
-        override fun wallNow() = wall
+        override fun wallNow() = wall.also { wall = it.plusMillis(wallStepMillis) }
         override fun monotonicNow() = monotonic
     }
     private val keys = object : FieldKeyProvider {
@@ -264,12 +265,15 @@ class OrionReminderDeliveryPipelineTest {
         assertEquals(OrionForegroundReminder.UNAVAILABLE, pipeline.automaticReminder.submitRequested(command))
         assertTrue(db.reminderSchedules().schedulingPage().isEmpty())
         channel.onWindowFocus(true)
+        wallStepMillis = 1
         val receipt = pipeline.automaticReminder.submitRequested(command)
         assertTrue(receipt, receipt.contains("programado"))
         assertEquals(receipt, pipeline.automaticReminder.submitRequested(command))
         assertFalse(pipeline.automaticReminder.submitRequested(command.copy(title = "Outro assunto")).contains("programado"))
         val row = db.reminderSchedules().schedulingPage().single()
-        assertEquals(wall.plusSeconds(600).toEpochMilli(), row.scheduledAt)
+        assertEquals(command.scheduledAt.toEpochMilli(), row.scheduledAt)
+        val action = checkNotNull(db.actions().find(command.reminderId.toString()))
+        assertTrue(checkNotNull(action.confirmedAt) > action.createdAt)
         val query = network.orion.data.reminders.OrionReminderQuery(db, encryption, clock)
         assertEquals("ligar para Ana", query.find(command.reminderId)?.title)
     }
